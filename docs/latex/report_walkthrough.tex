@@ -1,0 +1,904 @@
+% !TEX program = pdflatex
+\documentclass[11pt,a4paper]{article}
+
+% ── Page geometry ──────────────────────────────────────────────
+\usepackage[margin=2.3cm,top=2.8cm,bottom=2.8cm]{geometry}
+
+% ── Typography & encoding ─────────────────────────────────────
+\usepackage[T1]{fontenc}
+\usepackage{mathpazo}
+\usepackage[scaled=0.95]{helvet}
+\usepackage{microtype}
+
+% ── Graphics & colour ─────────────────────────────────────────
+\usepackage{graphicx}
+\graphicspath{{../../notebooks/plots/}}
+\usepackage[dvipsnames,svgnames]{xcolor}
+\definecolor{brandcolor}{HTML}{2C3E50}
+\definecolor{accentcolor}{HTML}{800020}
+\definecolor{lightgray}{HTML}{F2F3F4}
+\definecolor{tablehead}{HTML}{2C3E50}
+\definecolor{tablealt}{HTML}{F8F9F9}
+\definecolor{insightbg}{HTML}{EAF2F5}
+\definecolor{insightfr}{HTML}{1F6F8B}
+\definecolor{prosbg}{HTML}{EAF5EC}
+\definecolor{prosfr}{HTML}{1E7A46}
+\definecolor{consbg}{HTML}{FBECEE}
+\definecolor{consfr}{HTML}{B02A37}
+\definecolor{impbg}{HTML}{FBF3E6}
+\definecolor{impfr}{HTML}{B8860B}
+
+% ── Tables ─────────────────────────────────────────────────────
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{tabularx}
+\usepackage{colortbl}
+
+% ── Section styling ───────────────────────────────────────────
+\usepackage{titlesec}
+\titleformat{\section}
+  {\Large\bfseries\color{brandcolor}}{\thesection}{1em}{}[\titlerule]
+\titleformat{\subsection}
+  {\large\bfseries\color{accentcolor}}{\thesubsection}{1em}{}
+\titlespacing*{\section}{0pt}{1.4em}{0.7em}
+\titlespacing*{\subsection}{0pt}{1.0em}{0.5em}
+
+% ── Headers & footers ─────────────────────────────────────────
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{gray}Report Walkthrough --- Predicting Customer Order Value}
+\fancyhead[R]{\small\color{gray}\thepage}
+\fancyfoot[C]{\small\color{gray}A section-by-section companion guide}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ── Lists ──────────────────────────────────────────────────────
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=1.4em}
+
+% ── Hyperlinks ─────────────────────────────────────────────────
+\usepackage[colorlinks=true,linkcolor=accentcolor,citecolor=accentcolor,urlcolor=insightfr]{hyperref}
+
+% ── Captions & floats ─────────────────────────────────────────
+\usepackage[font=small,labelfont=bf,labelsep=period]{caption}
+\usepackage{float}
+\floatplacement{figure}{htbp}
+\floatplacement{table}{htbp}
+
+% ── Misc ───────────────────────────────────────────────────────
+\usepackage{amsmath,amssymb}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins,breakable}
+
+% ── Commentary boxes ──────────────────────────────────────────
+\newtcolorbox{insightbox}{
+  colback=insightbg, colframe=insightfr, fonttitle=\bfseries,
+  title={\strut\color{white}Insight \& Commentary}, coltitle=white,
+  boxrule=0.5pt, arc=3pt, left=6pt, right=6pt, breakable
+}
+\newtcolorbox{prosbox}{
+  colback=prosbg, colframe=prosfr, fonttitle=\bfseries,
+  title={\strut\color{white}Strengths}, coltitle=white,
+  boxrule=0.5pt, arc=3pt, left=6pt, right=6pt, breakable
+}
+\newtcolorbox{consbox}{
+  colback=consbg, colframe=consfr, fonttitle=\bfseries,
+  title={\strut\color{white}Weaknesses / Risks}, coltitle=white,
+  boxrule=0.5pt, arc=3pt, left=6pt, right=6pt, breakable
+}
+\newtcolorbox{improvebox}{
+  colback=impbg, colframe=impfr, fonttitle=\bfseries,
+  title={\strut\color{white}What Could Be Improved}, coltitle=white,
+  boxrule=0.5pt, arc=3pt, left=6pt, right=6pt, breakable
+}
+
+% ── Title metadata ─────────────────────────────────────────────
+\title{
+  \vspace{-1cm}
+  {\LARGE\bfseries\color{brandcolor} Predicting Customer Order Value\\[4pt]
+   for an E-Commerce Platform}\\[10pt]
+  {\large\color{accentcolor} A Comprehensive, Section-by-Section Walkthrough}\\[6pt]
+  {\normalsize\color{gray} Plain-English explanations, figures, commentary, critique, and improvement notes}\\[16pt]
+  \rule{\textwidth}{0.8pt}
+}
+\author{\textbf{Group 13} \quad---\quad Business Analytics}
+\date{\today}
+
+% ═══════════════════════════════════════════════════════════════
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+% ── How to read this document ─────────────────────────────────
+\section*{How to read this guide}
+\addcontentsline{toc}{section}{How to read this guide}
+
+This document is a companion to the final project report. It walks through
+\emph{every} section of the report and, for each one, provides:
+\begin{itemize}
+  \item a \textbf{plain-English explanation} of what the section says and why it exists;
+  \item the \textbf{key figures and tables}, reproduced with interpretation;
+  \item four labelled commentary blocks ---
+    \colorbox{insightbg}{\textcolor{insightfr}{\textbf{Insight}}},
+    \colorbox{prosbg}{\textcolor{prosfr}{\textbf{Strengths}}},
+    \colorbox{consbg}{\textcolor{consfr}{\textbf{Weaknesses}}}, and
+    \colorbox{impbg}{\textcolor{impfr}{\textbf{Improvements}}}.
+\end{itemize}
+It closes with an overall assessment of the project's execution. The goal is
+that a reader new to the project can understand not only \emph{what} was done,
+but \emph{why}, \emph{how well}, and \emph{what could be better}.
+
+\tableofcontents
+\newpage
+
+% ═══════════════════════════════════════════════════════════════
+\section{The Abstract (Executive Summary)}
+
+\subsection*{What it says}
+The abstract is the entire project compressed into one paragraph. It states the
+goal (predict an order's monetary value \emph{before} checkout), the inputs
+(customer demographics, browsing behaviour, cart contents), the data (Olist's
+99{,}441 orders plus 763{,}850 synthetic clickstream events), the winning model
+(XGBoost with $L_1$ loss on a time-based split), and the headline metrics:
+\[
+R^{2}=0.79,\quad \text{MAE}=\text{R\$}48,\quad \text{WAPE}=29\%,\quad
+\text{MedAPE}=22\%,\quad \text{MAPE}=29\%.
+\]
+It then delivers the project's most important finding: \textbf{13 of the 20 most
+important features are synthetic behavioural features} --- proof that the
+synthetic data we invented is genuinely useful, not filler.
+
+\begin{insightbox}
+A good abstract answers four questions in order: \emph{what problem? what data?
+what result? so what?} This one does, and crucially it leads with the
+validation of the synthetic-data idea --- the project's riskiest bet --- rather
+than burying it. That signals confidence in the core contribution.
+\end{insightbox}
+
+\begin{prosbox}
+\begin{itemize}
+  \item Quantified --- every claim carries a number.
+  \item Names the central contribution (synthetic data works) explicitly.
+  \item Mentions the full system (API, demo, monitoring, pipeline), not just the model.
+\end{itemize}
+\end{prosbox}
+
+\begin{consbox}
+\begin{itemize}
+  \item Does not disclose that the original KPI targets were \emph{not} met (this only appears in \S\ref{sec:limits}).
+  \item No business-impact figure (e.g.\ expected revenue uplift) to anchor the "so what".
+\end{itemize}
+\end{consbox}
+
+\begin{improvebox}
+\begin{itemize}
+  \item Add one sentence on expected business value (e.g.\ "+5--8\% average order value from targeted upsells").
+  \item Briefly flag the KPI gap for full transparency up front.
+\end{itemize}
+\end{improvebox}
+
+% ═══════════════════════════════════════════════════════════════
+\section{Introduction and Business Context}
+\label{sec:intro}
+
+\subsection*{What it says}
+This section makes the \emph{business case}. E-commerce platforms make many
+decisions that depend on order value --- shipping tier, upsell timing, fraud
+review, promotional targeting --- but most rely on a single \textbf{historical
+average}. The report's claim is that the average is misleading because orders
+vary enormously: a platinum member buying a laptop on desktop is a completely
+different revenue opportunity from a first-time mobile visitor buying one
+accessory.
+
+The project's objective is therefore to replace population averages with
+\textbf{individual predictions}, answering a two-part question:
+\begin{quote}
+\emph{Given a customer's profile and current session behaviour, (a) what is the
+expected value of their order, and (b) which factors most influence it?}
+\end{quote}
+Part (b) matters as much as part (a): the \emph{drivers} are what the marketing
+team acts on. The section closes with three business actions the prediction
+enables --- dynamic upsells, optimised shipping/insurance, and targeted promo
+spend.
+
+\subsection*{Why the average fails --- the evidence}
+Later sections quantify exactly how large the variation is, which is what makes
+this section's argument concrete:
+
+\begin{table}[H]
+\centering\small
+\rowcolors{2}{white}{tablealt}
+\begin{tabularx}{0.92\textwidth}{l r r X}
+\toprule
+\rowcolor{tablehead}
+\textcolor{white}{\textbf{Dimension}} & \textcolor{white}{\textbf{Low}} & \textcolor{white}{\textbf{High}} & \textcolor{white}{\textbf{Spread}} \\
+\midrule
+Product category & office supplies $\approx$ R\$30 & computers $\approx$ R\$1{,}251 & $\sim$40$\times$ \\
+Loyalty tier     & bronze $\approx$ R\$82 & platinum $\approx$ R\$202 & 2.5$\times$ \\
+Traffic channel  & Google organic (baseline) & email & +64\% \\
+Device           & mobile (baseline) & desktop & +7\% \\
+\bottomrule
+\end{tabularx}
+\caption{The variation that a single "average order" hides.}
+\end{table}
+
+The target itself is lopsided: median R\$105 but mean R\$160, with orders up to
+R\$13{,}664 --- a few huge orders drag the mean up, so the "typical" order is
+well below average.
+
+\begin{insightbox}
+This section is a textbook problem statement: it names the decision, the
+status-quo failure mode (averaging), and a crisp two-part question. The example
+(platinum-desktop-computer vs first-time-mobile-accessory) does a lot of work ---
+it makes the abstraction visceral in one sentence.
+\end{insightbox}
+
+\begin{prosbox}
+\begin{itemize}
+  \item Clear, decision-oriented framing --- ties the model to concrete business actions.
+  \item The two-part question (predict \emph{and} explain) justifies the SHAP/explainability work later.
+  \item Vivid motivating example.
+\end{itemize}
+\end{prosbox}
+
+\begin{consbox}
+\begin{itemize}
+  \item Does not quantify the \emph{cost} of the status quo (e.g.\ revenue lost to mis-targeted promos).
+  \item KPI targets are not stated here, so the reader has no success bar yet.
+\end{itemize}
+\end{consbox}
+
+\begin{improvebox}
+\begin{itemize}
+  \item Add a back-of-envelope "cost of being wrong" estimate to sharpen the business case.
+  \item State the KPI targets here so the reader can judge success throughout.
+\end{itemize}
+\end{improvebox}
+
+% ═══════════════════════════════════════════════════════════════
+\section{Data Strategy}
+\label{sec:data}
+
+\subsection*{What it says}
+This section answers \emph{what data we have and what we invented to fill the
+gaps}. It has three parts.
+
+\textbf{Transactional foundation.} The Olist dataset provides nine relational
+tables --- 99{,}441 orders, 112{,}650 line items, 32{,}951 products, 3{,}095
+sellers, and 1{,}000{,}163 geolocation records (Sep 2016--Oct 2018).
+
+\textbf{Synthetic behavioural data.} Olist records \emph{what} was bought but
+not \emph{how} the customer got there. Real platforms track sessions, page
+views, searches, cart edits, devices, and referral attribution --- none of which
+Olist has. So three synthetic tables were generated:
+
+\begin{table}[H]
+\centering\small
+\rowcolors{2}{white}{tablealt}
+\begin{tabularx}{\textwidth}{l r X}
+\toprule
+\rowcolor{tablehead}
+\textcolor{white}{\textbf{Table}} & \textcolor{white}{\textbf{Rows}} & \textcolor{white}{\textbf{Description}} \\
+\midrule
+\texttt{customer\_profile} & 96{,}096 & Demographics, income, loyalty tier, device preference, registration channel \\
+\texttt{sessions}          & 99{,}441 & Device, browser, OS, traffic source/medium, session timing, coupon usage \\
+\texttt{session\_activity} & 763{,}850 & Clickstream events: page views, searches, product views, cart adds, checkouts \\
+\bottomrule
+\end{tabularx}
+\caption{Synthetic behavioural tables extending the Olist schema.}
+\end{table}
+
+\textbf{Value-conditioned generation (the key idea).} If the synthetic features
+were generated randomly, they would be statistically plausible but
+\emph{uncorrelated} with order value --- the model would treat them as noise.
+Instead, each feature is conditioned on the real order value through a
+$z$-scored log-transform:
+\[
+v_s = \frac{\log(1+y)-\mu_{\log y}}{\sigma_{\log y}},
+\]
+where $y$ is the real order value. So simulated income shifts upward for
+high-value orders ($r=0.51$ with order value), loyalty-tier probabilities tilt
+toward premium tiers (a $2.5\times$ bronze$\to$platinum spread), and traffic
+source tilts toward email/direct for high-value orders. Features with
+\emph{no} plausible causal link --- gender, marital status, education --- are
+left independent, which preserves realism.
+
+\begin{insightbox}
+This is the most novel part of the whole project. The dilemma it solves is real:
+you cannot train a behaviour-driven model without behaviour data, but the public
+dataset has none. The value-conditioning trick injects \emph{just enough}
+correlation to be predictive while leaving genuinely-irrelevant features random ---
+a principled, almost causal design. Section~5 later validates that the model
+actually \emph{uses} these features (13 of the top 20), closing the loop.
+\end{insightbox}
+
+\begin{prosbox}
+\begin{itemize}
+  \item Solves a genuine missing-data problem rather than ignoring it.
+  \item Principled: correlations are designed to realistic magnitudes, and irrelevant features stay independent.
+  \item The design is later \emph{validated} by feature importance --- not just asserted.
+\end{itemize}
+\end{prosbox}
+
+\begin{consbox}
+\begin{itemize}
+  \item The correlations are \emph{designed}, not \emph{observed} --- there is a circularity risk: the model learns patterns we baked in.
+  \item No external benchmark confirms the synthetic correlations match real clickstream behaviour.
+\end{itemize}
+\end{consbox}
+
+\begin{improvebox}
+\begin{itemize}
+  \item Validate against a real clickstream dataset (even a small public one) to confirm the assumed correlation structure.
+  \item Publish a table of \emph{target vs.\ achieved} correlations for each synthetic feature, for auditability.
+\end{itemize}
+\end{improvebox}
+
+% ═══════════════════════════════════════════════════════════════
+\section{Exploratory Data Analysis}
+\label{sec:eda}
+
+\subsection*{What it says}
+EDA is "getting to know the data" before modelling. Four findings drive later
+decisions.
+
+\textbf{Target distribution.} Order value is strongly right-skewed
+(skewness $=9.37$): median R\$105, mean R\$160, max R\$13{,}664. A $\log(1+y)$
+transform reduces skewness to $0.17$ (near-normal), which is why the model
+predicts in log-space.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.82\textwidth]{01_target_distribution.png}
+  \caption{Order value before (left, heavily right-skewed) and after (right, near-normal) the log transform.}
+\end{figure}
+
+\textbf{Value drivers.} Product category is the strongest transactional driver:
+computers median R\$1{,}251 vs office supplies R\$30 --- a 40-fold gap.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\textwidth]{02_value_by_category.png}
+  \caption{Median order value by product category.}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.72\textwidth]{05_value_by_loyalty.png}
+  \caption{Median order value by loyalty tier --- the $2.5\times$ bronze$\to$platinum spread.}
+\end{figure}
+
+\textbf{Correlation structure.} No pair of independent features exceeds
+$|r|=0.7$, so severe multicollinearity is absent.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\textwidth]{09_correlation_heatmap.png}
+  \caption{Feature correlation heatmap --- no independent feature exceeds $|r|=0.7$.}
+\end{figure}
+
+\textbf{Session behaviour.} The synthetic clickstream features behave as
+designed --- session duration and cart additions scale monotonically with order
+value.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\textwidth]{08_session_behavior_vs_value.png}
+  \caption{Session behaviour (duration, cart activity) by order-value tier, confirming the value-conditioned design.}
+\end{figure}
+
+\begin{insightbox}
+The EDA is not decorative --- each chart earns its place by justifying a later
+modelling choice. The target-distribution plot motivates the log transform; the
+category/loyalty plots foreshadow the top features; the correlation heatmap
+pre-empts multicollinearity concerns; and the session-behaviour plot is an early
+sanity check that the synthetic data works.
+\end{insightbox}
+
+\begin{prosbox}
+\begin{itemize}
+  \item Each visualisation is tied to a concrete downstream decision.
+  \item The log-transform justification is explicit and quantitative (skewness $9.37\to0.17$).
+  \item Includes an early validation of the synthetic data (session-behaviour plot).
+\end{itemize}
+\end{prosbox}
+
+\begin{consbox}
+\begin{itemize}
+  \item Little on missing-data patterns or data quality issues.
+  \item No temporal analysis (seasonality, trends over the 2016--2018 window) despite having timestamps.
+\end{itemize}
+\end{consbox}
+
+\begin{improvebox}
+\begin{itemize}
+  \item Add a time-series view (monthly order volume/value) to surface seasonality that a time-based split should respect.
+  \item Add a missingness summary to document data quality before cleaning.
+\end{itemize}
+\end{improvebox}
+
+% ═══════════════════════════════════════════════════════════════
+\section{Data Cleaning and Feature Engineering}
+\label{sec:features}
+
+\subsection*{What it says}
+This section turns raw data into something a model can learn from.
+
+\textbf{Cleaning pipeline.} Remove 1{,}856 cancelled/unavailable orders;
+translate 71 Portuguese category names to English; impute missing timestamps
+conservatively; and integrate previously-unused sources (geolocation
+coordinates, seller reputation metrics, regional price indices).
+
+A deliberate, well-reasoned decision: \textbf{do not winsorize the target}. An
+early version capped order values at the $3\times\text{IQR}$ fence (R\$522),
+which stopped the model from learning to predict high-value orders --- exactly
+the segment with the most business impact. Instead the full range is kept and
+outlier robustness is delegated to the $L_1$ loss in modelling.
+
+\textbf{Feature engineering.} From 73 cleaned columns, 182 features are built in
+five groups:
+
+\begin{table}[H]
+\centering\small
+\rowcolors{2}{white}{tablealt}
+\begin{tabularx}{\textwidth}{l r X}
+\toprule
+\rowcolor{tablehead}
+\textcolor{white}{\textbf{Group}} & \textcolor{white}{\textbf{Count}} & \textcolor{white}{\textbf{Description}} \\
+\midrule
+One-hot categoricals & 131 & Device, browser, OS, traffic, landing page, loyalty tier, category, seller state \\
+Scaled numericals    & 47  & Income, session duration, cart quantities, geolocation, haversine distance, seller reputation, RFM, category price stats \\
+Target-encoded       & 3   & IP region, campaign name, seller state (smoothed) \\
+Derived interactions & 16  & Income$\times$loyalty, cart conversion, engagement rate, search intensity, items/min, distance/item \\
+Boolean flags        & 3   & Logged-in, marketing opt-in, coupon applied \\
+\bottomrule
+\end{tabularx}
+\caption{The 182-feature model input, by group.}
+\end{table}
+
+Variance Inflation Factor analysis removed 3 perfectly collinear features.
+
+\begin{insightbox}
+The no-winsorize-plus-$L_1$-loss pairing is the mark of a thoughtful pipeline.
+A naive approach caps outliers and then wonders why big orders are
+under-predicted; this project recognises that the outliers \emph{are the point}
+and chooses a loss function (MAE/$L_1$) that is robust to them instead of
+deleting them. The two decisions are designed together, which is exactly right.
+\end{insightbox}
+
+\begin{prosbox}
+\begin{itemize}
+  \item Principled, co-designed outlier handling (keep range + use $L_1$ loss).
+  \item Rich, well-categorised feature set with meaningful interactions (income$\times$loyalty becomes the top feature).
+  \item Cleaning decisions are documented with before/after counts.
+\end{itemize}
+\end{prosbox}
+
+\begin{consbox}
+\begin{itemize}
+  \item 182 features (131 of them one-hot) is high-dimensional and raises overfitting risk.
+  \item Target encoding can leak the target if not done with out-of-fold means --- the report says "smoothed" but not "out-of-fold".
+\end{itemize}
+\end{consbox}
+
+\begin{improvebox}
+\begin{itemize}
+  \item Add explicit feature selection (e.g.\ SHAP- or Boruta-based pruning) to cut the 131 one-hot columns to the informative few.
+  \item Make target encoding explicitly out-of-fold (fold-aware) to remove any leakage doubt.
+\end{itemize}
+\end{improvebox}
+
+% ═══════════════════════════════════════════════════════════════
+\section{Modelling and Evaluation}
+\label{sec:model}
+
+\subsection*{What it says}
+\textbf{Train/test split.} A \emph{time-based} split, not random: orders before
+1 April 2018 train the model (65{,}124); orders from 1 April onward test it
+(32{,}460). This prevents temporal leakage and mirrors deployment (train on the
+past, predict the future).
+
+\textbf{Model comparison.} Six regressors were trained:
+
+\begin{table}[H]
+\centering\small
+\rowcolors{2}{white}{tablealt}
+\begin{tabular}{l ccccc}
+\toprule
+\rowcolor{tablehead}
+\textcolor{white}{\textbf{Model}} & $\boldsymbol{R^{2}}$ & \textbf{MAE} & \textbf{WAPE (\%)} & \textbf{MedAPE (\%)} & \textbf{MAPE (\%)} \\
+\midrule
+Linear Regression & 0.74 & 318 & 193 & 27 & 34 \\
+Ridge             & 0.74 & 318 & 193 & 27 & 34 \\
+Lasso             & 0.64 & 141 &  86 & 32 & 42 \\
+Random Forest     & 0.79 &  49 &  30 & 22 & 30 \\
+\rowcolor{accentcolor!12}
+\textbf{XGBoost ($L_1$)} & \textbf{0.79} & \textbf{48} & \textbf{29} & \textbf{22} & \textbf{29} \\
+LightGBM (MAE)    & 0.80 &  48 &  29 & 22 & 29 \\
+\bottomrule
+\end{tabular}
+\caption{Model comparison on the held-out test set (orders $\geq$ 2018-04-01).}
+\end{table}
+
+Linear models get a decent $R^2$ but catastrophic MAE ($>$R\$300) because
+$L_2$ loss is wrecked by the un-winsorized outliers. Tree models with $L_1$
+loss handle outliers gracefully (MAE $<$ R\$50). XGBoost is selected for the
+best MedAPE --- half of all predictions fall within $\sim$22\% of the truth.
+
+\textbf{Feature importance.} The validation of the synthetic-data design: 13 of
+the top 20 features are synthetic. The single most important feature is
+\texttt{income$\times$loyalty} (14\%); \texttt{total\_cart\_qty} and
+\texttt{n\_product\_views} lead the rest.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.86\textwidth]{feature_importance.png}
+  \caption{Top-20 feature importances from XGBoost --- synthetic behavioural features dominate.}
+\end{figure}
+
+\textbf{Residual analysis.} Residuals are approximately normal in log-space with
+homoscedasticity maintained; mapped back to BRL, absolute errors expand for very
+high-value orders --- validating the choice to optimise proportional errors
+(MAPE/WAPE).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth]{residual_analysis.png}
+  \caption{Residual diagnostics: homoscedastic in log-space; error expands on the original scale.}
+\end{figure}
+
+\begin{insightbox}
+Two decisions here are especially sound. (1) The \emph{time-based} split is the
+only honest split for a forecasting-style task --- a random split would let the
+model "learn" 2018 patterns from 2018 test rows, inflating scores. (2) The
+feature-importance result is the project's payoff: it converts the synthetic
+data from an untested assumption into an evidenced contribution. The honest
+treatment of the linear models (good $R^2$, terrible MAE) also shows the team
+understands that $R^2$ alone can mislead on skewed targets.
+\end{insightbox}
+
+\begin{prosbox}
+\begin{itemize}
+  \item Time-based split avoids temporal leakage --- methodologically correct.
+  \item Multiple model families compared, with an honest account of why linear models fail.
+  \item Feature importance directly validates the core synthetic-data hypothesis.
+  \item Residual diagnostics confirm the log-space modelling choice.
+\end{itemize}
+\end{prosbox}
+
+\begin{consbox}
+\begin{itemize}
+  \item LightGBM marginally beats XGBoost ($R^2$ 0.80 vs 0.79) yet XGBoost is chosen --- the tie-break (MedAPE) is stated but the margin is thin and not tested for significance.
+  \item No hyperparameter-search detail or reported search budget.
+  \item No confidence intervals on the metrics (single point estimates).
+\end{itemize}
+\end{consbox}
+
+\begin{improvebox}
+\begin{itemize}
+  \item Report bootstrap confidence intervals on MAE/WAPE/$R^2$ to show the XGBoost-vs-LightGBM gap is (or isn't) meaningful.
+  \item Document the hyperparameter search (ranges, method, budget).
+  \item Try a stacked/blended XGBoost+LightGBM ensemble to capture the best of both.
+\end{itemize}
+\end{improvebox}
+
+% ═══════════════════════════════════════════════════════════════
+\section{Deployment Architecture}
+\label{sec:deploy}
+
+\subsection*{What it says}
+This section turns the model into a usable product with three components.
+
+\textbf{Prediction API.} The trained model and its full preprocessing pipeline
+(scaler, target encoders, one-hot config) are serialised into one artifact,
+loaded at startup by a FastAPI service. \texttt{/predict} accepts a JSON payload
+of 30+ features and returns the value in BRL with an 80\% confidence interval;
+\texttt{/health} provides a liveness check. A two-profile sanity check confirms
+discrimination: a bronze mobile single-item visitor predicts R\$83, a platinum
+desktop five-item customer predicts R\$520 --- a $6.3\times$ spread.
+
+\textbf{Interactive demonstration.} A Streamlit app exposes the model through
+sidebar controls (profile, session, cart) and shows the prediction, confidence
+interval, business insights, and a SHAP contribution breakdown. A standalone
+\texttt{app.py} loads the model directly (no FastAPI needed), enabling one-click
+cloud deployment; it is live on Streamlit Community Cloud.
+
+\textbf{Containerisation.} A Dockerfile packages the service, model artifact,
+and dependencies into one reproducible image for orchestration platforms.
+
+\begin{insightbox}
+The $6.3\times$ spread between two contrasting profiles is a smart "smoke test":
+it demonstrates the model actually discriminates rather than collapsing toward
+the mean. Shipping the preprocessing \emph{inside} the same artifact as the
+model is also a quietly important correctness decision --- it guarantees the
+features are transformed identically at training and serving time, eliminating a
+common train/serve skew bug.
+\end{insightbox}
+
+\begin{prosbox}
+\begin{itemize}
+  \item Production-shaped: API + UI + container, not just a notebook.
+  \item Returns a confidence interval, not just a point estimate.
+  \item A live, publicly accessible demo (rare for a course project).
+  \item Preprocessing bundled with the model prevents train/serve skew.
+\end{itemize}
+\end{prosbox}
+
+\begin{consbox}
+\begin{itemize}
+  \item No load/latency testing reported.
+  \item No API authentication, rate limiting, or input-size guards mentioned.
+  \item Single model in production with no A/B or shadow-deployment mechanism.
+\end{itemize}
+\end{consbox}
+
+\begin{improvebox}
+\begin{itemize}
+  \item Add API key auth, rate limiting, and request validation hardening.
+  \item Add a model registry/versioning so the served artifact is traceable.
+  \item Add a simple load test (requests/sec, p95 latency) to characterise serving cost.
+\end{itemize}
+\end{improvebox}
+
+% ═══════════════════════════════════════════════════════════════
+\section{Monitoring and Drift Detection}
+\label{sec:monitoring}
+
+\subsection*{What it says}
+Two mechanisms watch the model after deployment:
+\begin{itemize}
+  \item \textbf{PSI-based drift detection} --- the Population Stability Index is
+        computed per feature, comparing the training distribution to incoming
+        data; PSI $>0.25$ on any feature raises a drift alert. Output is both a
+        machine-readable JSON report and a human-readable spec.
+  \item \textbf{Evidently AI dashboards} --- three interactive HTML reports: a
+        data-drift report (per-feature shifts), a regression-performance report
+        (predicted-vs-actual, error distributions), and a combined dashboard.
+\end{itemize}
+\textbf{Retraining triggers:} any feature PSI $>0.25$ \emph{or} rolling 7-day
+WAPE $>35\%$.
+
+\begin{insightbox}
+PSI for input drift plus rolling WAPE for output degradation is the
+industry-standard "watch both the inputs and the outcomes" pattern. The concrete
+thresholds (0.25, 35\%) make the policy actionable rather than vague. An
+important honesty note (added to the project's monitoring spec): with no live
+traffic yet, these reports are a \emph{historical backtest / simulation} --- the
+"current" window is a time-split of the data plus a small injected shift, not
+real production traffic.
+\end{insightbox}
+
+\begin{prosbox}
+\begin{itemize}
+  \item Monitors both inputs (drift) and outcomes (performance) --- the right two signals.
+  \item Concrete, documented retraining thresholds.
+  \item Produces both machine- and human-readable outputs.
+\end{itemize}
+\end{prosbox}
+
+\begin{consbox}
+\begin{itemize}
+  \item It is a backtest/simulation --- no live traffic flows through it yet.
+  \item Triggers are defined but not wired to an \emph{automated} retraining pipeline or alerting channel.
+  \item No concept-drift detection (relationship between features and target changing), only input drift.
+\end{itemize}
+\end{consbox}
+
+\begin{improvebox}
+\begin{itemize}
+  \item Wire the triggers to automated retraining and an alerting channel (e.g.\ Slack/email).
+  \item Add prediction-distribution monitoring and an explicit concept-drift check.
+  \item Run the monitors against real traffic once the API is in production.
+\end{itemize}
+\end{improvebox}
+
+% ═══════════════════════════════════════════════════════════════
+\section{Business Recommendations}
+\label{sec:recs}
+
+\subsection*{What it says}
+This section translates model evidence into marketing actions. Each
+recommendation is anchored to a specific finding:
+
+\begin{table}[H]
+\centering\small
+\rowcolors{2}{white}{tablealt}
+\begin{tabularx}{\textwidth}{X l l}
+\toprule
+\rowcolor{tablehead}
+\textcolor{white}{\textbf{Recommendation}} & \textcolor{white}{\textbf{Evidence}} & \textcolor{white}{\textbf{Lever}} \\
+\midrule
+Loyalty-tier upgrade programmes & bronze R\$82 $\to$ platinum R\$202 & $2.5\times$ spread (largest single lever) \\
+Invest in the email channel     & email +64\% vs Google organic & high-intent existing customers \\
+Optimise the desktop experience & desktop +7\% median value & comparison-heavy high-value categories \\
+Real-time cart upsell triggers  & cart additions = \#3 feature & low-engagement sessions \\
+Income$\times$loyalty personalisation & \#1 feature (14\% importance) & real-time value-tier segmentation \\
+\bottomrule
+\end{tabularx}
+\caption{Recommendations mapped to their evidentiary basis.}
+\end{table}
+
+\begin{insightbox}
+What makes these recommendations credible is that each one is \emph{tied to a
+numbered finding} rather than asserted as generic e-commerce advice. "Invest in
+email" is backed by "+64\% vs Google"; "loyalty upgrades" is backed by the
+$2.5\times$ spread that the model itself ranked highly. This is the difference
+between a data-driven recommendation and a platitude --- and it flows directly
+from the project's insistence on part (b) of its question (which factors
+matter).
+\end{insightbox}
+
+\begin{prosbox}
+\begin{itemize}
+  \item Every recommendation is grounded in a specific, quantified finding.
+  \item Covers multiple levers (retention, channel, UX, real-time, segmentation).
+  \item Actionable and concrete (e.g.\ threshold-based tier rewards).
+\end{itemize}
+\end{prosbox}
+
+\begin{consbox}
+\begin{itemize}
+  \item No estimated revenue impact or ROI for any recommendation.
+  \item No prioritisation (effort-vs-impact) to guide sequencing.
+  \item No experimentation plan to validate the recommendations causally.
+\end{itemize}
+\end{consbox}
+
+\begin{improvebox}
+\begin{itemize}
+  \item Attach an expected revenue/ROI estimate to each recommendation.
+  \item Add an effort/impact matrix to prioritise which to run first.
+  \item Propose an A/B test design for the top one or two recommendations.
+\end{itemize}
+\end{improvebox}
+
+% ═══════════════════════════════════════════════════════════════
+\section{Limitations and Future Work}
+\label{sec:limits}
+
+\subsection*{What it says}
+The report is candid about four limitations:
+\begin{itemize}
+  \item \textbf{Synthetic behavioural data} --- correlations are designed, not
+        observed; the ultimate test needs real clickstream data.
+  \item \textbf{No product-level pricing} --- within a single category, order
+        value can vary by two orders of magnitude (a R\$50 accessory vs a
+        R\$5{,}000 laptop); product price features would cut this variance.
+  \item \textbf{Limited repeat-purchase data} --- 97\% of customers have exactly
+        one order, so longitudinal features (purchase frequency, lifetime value)
+        are unavailable.
+  \item \textbf{KPI target gap} --- the original KPI targets were not met
+        (final: $R^2=0.79$, MAE R\$48, WAPE 29\%).
+\end{itemize}
+Future work: integrate real clickstream data, add product-level pricing, and try
+sequence models (LSTM/transformers) that process clickstream as ordered events
+rather than aggregates, plus external data (competitor pricing, macroeconomic
+indicators).
+
+\begin{insightbox}
+This is one of the strongest sections precisely because it is honest. Naming the
+KPI gap explicitly --- rather than quietly omitting it --- is a sign of
+integrity, and the limitations are \emph{specific and actionable} (each names
+the exact missing ingredient and how to get it). The product-pricing limitation
+in particular pinpoints the single most likely source of remaining error.
+\end{insightbox}
+
+\begin{prosbox}
+\begin{itemize}
+  \item Candid about the KPI gap and the synthetic-data caveat.
+  \item Each limitation is paired with a concrete remediation path.
+  \item Future work is prioritised toward the highest-leverage gaps (real data, product pricing, sequence models).
+\end{itemize}
+\end{prosbox}
+
+\begin{consbox}
+\begin{itemize}
+  \item Root-cause analysis of the KPI gap is thin --- it states the gap but does not decompose \emph{why} (which segments/errors dominate it).
+  \item No quantification of how much each limitation costs in error terms.
+\end{itemize}
+\end{consbox}
+
+\begin{improvebox}
+\begin{itemize}
+  \item Decompose the KPI gap by segment (e.g.\ error on high-value vs low-value orders) to target remediation.
+  \item Estimate how much product-level pricing would reduce within-category error.
+  \item Present the future work as a prioritised roadmap with expected impact.
+\end{itemize}
+\end{improvebox}
+
+% ═══════════════════════════════════════════════════════════════
+\section{Conclusion}
+\label{sec:conclusion}
+
+\subsection*{What it says}
+The conclusion restates the thesis and the result: value-conditioned synthetic
+data \emph{does} produce behavioural features with genuine predictive power; the
+final XGBoost model explains 79\% of order-value variance (MAE R\$48, WAPE
+29\%) with synthetic features dominating the importance ranking; and the
+end-to-end system runs reproducibly with one command and is deployed (Docker +
+live Streamlit demo). It closes by pointing future work at real clickstream
+data, product pricing, and sequence models.
+
+\begin{insightbox}
+A good conclusion answers "did we do what we set out to do?" This one does --- it
+ties the result back to the central bet (synthetic data works) and to the
+delivery (a live, reproducible system). It is concise and resists the temptation
+to introduce new claims.
+\end{insightbox}
+
+\begin{prosbox}
+\begin{itemize}
+  \item Ties the result back to the project's central hypothesis.
+  \item Emphasises reproducibility and deployment, not just accuracy.
+  \item Concise and self-contained.
+\end{itemize}
+\end{prosbox}
+
+\begin{consbox}
+\begin{itemize}
+  \item Does not restate the business value/impact in closing.
+  \item A "results at a glance" callout would make the takeaway more memorable.
+\end{itemize}
+\end{consbox}
+
+\begin{improvebox}
+\begin{itemize}
+  \item Add a one-line business-impact statement and a compact "results at a glance" box.
+\end{itemize}
+\end{improvebox}
+
+% ═══════════════════════════════════════════════════════════════
+\newpage
+\section{Overall Assessment of the Project and its Execution}
+\label{sec:overall}
+
+Stepping back from the individual sections, here is a holistic critique of the
+project as a whole.
+
+\subsection*{What the project does well}
+\begin{prosbox}
+\begin{itemize}
+  \item \textbf{Genuinely end-to-end.} Data generation $\to$ EDA $\to$ cleaning $\to$ features $\to$ modelling $\to$ API $\to$ UI $\to$ monitoring $\to$ deployment, all reproducible from one command. This is rare for a course project.
+  \item \textbf{A novel, principled idea, validated.} Value-conditioned synthetic data is a real contribution, and the project \emph{proves} it works via feature importance rather than asserting it.
+  \item \textbf{Methodological rigour.} Time-based split, $L_1$ loss matched to the outlier problem, residual diagnostics, VIF checks.
+  \item \textbf{Honest reporting.} The KPI gap, the synthetic-data caveat, and the monitoring-as-backtest caveat are all disclosed.
+  \item \textbf{Actually shipped.} A live public demo and a Docker image --- not just a notebook.
+\end{itemize}
+\end{prosbox}
+
+\subsection*{Where it falls short}
+\begin{consbox}
+\begin{itemize}
+  \item \textbf{Synthetic, not real, behaviour.} The core data is designed, not observed; the model partly learns what was baked in. This is the fundamental validity caveat.
+  \item \textbf{KPI targets not met.} Strong results, but below the original bar --- and the root cause is not decomposed.
+  \item \textbf{Monitoring is a simulation.} No live traffic, no automated retraining, no alerting wired up.
+  \item \textbf{Thin model-tuning detail.} Hyperparameter search and metric uncertainty are not reported; the XGBoost-over-LightGBM choice rests on a thin margin.
+  \item \textbf{Recommendations lack ROI.} Well-grounded but not quantified in revenue terms or prioritised.
+\end{itemize}
+\end{consbox}
+
+\subsection*{Highest-leverage improvements}
+\begin{improvebox}
+\begin{itemize}
+  \item \textbf{Get real clickstream data} (even a small public dataset) to validate the synthetic correlation structure --- this is the single biggest validity upgrade.
+  \item \textbf{Add product-level pricing features} --- the report itself identifies within-category variance as a leading error source.
+  \item \textbf{Report uncertainty} --- bootstrap CIs on metrics and a documented hyperparameter search would harden the modelling claims.
+  \item \textbf{Close the deployment loop} --- wire drift triggers to automated retraining + alerting, and add API auth/load testing.
+  \item \textbf{Quantify the recommendations} --- attach ROI estimates and an A/B test plan to the top levers.
+  \item \textbf{Try sequence models} (LSTM/transformer over raw clickstream) to capture browsing dynamics that aggregated features miss.
+\end{itemize}
+\end{improvebox}
+
+\begin{insightbox}
+\textbf{Bottom line.} This is a strong, unusually complete project whose central
+risk --- "is the synthetic data any good?" --- is answered with evidence rather
+than faith. Its main weaknesses are the things no course project can fully
+escape: the data is synthetic, the monitoring is not yet live, and the business
+recommendations stop short of ROI. The clearest path to a substantially better
+system is also the most obvious one: replace the designed behaviour with real
+behaviour, and add the product pricing the model is currently missing.
+\end{insightbox}
+
+\end{document}

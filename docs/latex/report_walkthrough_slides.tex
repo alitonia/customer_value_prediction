@@ -1,0 +1,295 @@
+% !TEX program = pdflatex
+\documentclass[10pt]{beamer}
+
+\usetheme{metropolis}
+\usepackage{graphicx}
+\graphicspath{{../../notebooks/plots/}}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{colortbl}
+\usepackage[dvipsnames,svgnames]{xcolor}
+
+\definecolor{brandcolor}{HTML}{2C3E50}
+\definecolor{accentcolor}{HTML}{800020}
+\definecolor{insightfr}{HTML}{1F6F8B}
+\definecolor{prosfr}{HTML}{1E7A46}
+\definecolor{consfr}{HTML}{B02A37}
+\definecolor{impfr}{HTML}{B8860B}
+\definecolor{tablehead}{HTML}{2C3E50}
+
+\setbeamercolor{frametitle}{bg=brandcolor}
+\setbeamercolor{progress bar}{fg=accentcolor}
+\setbeamercolor{title separator}{fg=accentcolor}
+
+% compact critique block
+\newenvironment{critique}
+  {\vspace{2pt}\small\begin{columns}[T]}
+  {\end{columns}}
+
+\title{Predicting Customer Order Value}
+\subtitle{A Section-by-Section Walkthrough \& Critique}
+\author{Group 13 --- Business Analytics}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+% ───────────────────────────────────────────────
+\begin{frame}{How to read this deck}
+This deck mirrors the companion walkthrough document. For each report section it gives:
+\begin{itemize}
+  \item a \textbf{plain-English summary} of what the section says and why;
+  \item the \textbf{key figure or table};
+  \item a compact \textbf{critique} --- strengths, weaknesses, and improvements.
+\end{itemize}
+\vspace{4pt}
+\textbf{Legend:}\quad
+\textcolor{prosfr}{\textbf{+ Strength}}\quad
+\textcolor{consfr}{\textbf{$-$ Weakness}}\quad
+\textcolor{impfr}{\textbf{$\rightarrow$ Improve}}\quad
+\textcolor{insightfr}{\textbf{$\star$ Insight}}
+\end{frame}
+
+% ───────────────────────────────────────────────
+\begin{frame}{The Abstract --- the whole project in one paragraph}
+\textbf{Goal:} predict an order's value \emph{before} checkout, from customer profile + browsing + cart.\\[3pt]
+\textbf{Data:} Olist 99{,}441 orders + 763{,}850 synthetic clickstream events.\\[3pt]
+\textbf{Best model:} XGBoost ($L_1$ loss, time-based split):
+\[
+R^{2}=0.79,\quad \text{MAE}=\text{R\$}48,\quad \text{WAPE}=29\%,\quad \text{MedAPE}=22\%.
+\]
+\textbf{Headline finding:} 13 of the top 20 features are \emph{synthetic} --- the invented data is genuinely useful.
+\vspace{4pt}
+\begin{critique}
+\column{0.5\textwidth}\textcolor{prosfr}{\textbf{+}} Quantified; names the core contribution.\\
+\column{0.5\textwidth}\textcolor{consfr}{\textbf{$-$}} Hides the KPI gap; no business-impact figure.
+\end{critique}
+\end{frame}
+
+% ───────────────────────────────────────────────
+\section{Introduction and Business Context}
+\begin{frame}{\insertsection}
+\textbf{Problem:} many e-commerce decisions (shipping, upsell, fraud, promos) depend on order value, but most platforms use a single \textbf{average} --- which hides huge variation.
+\begin{table}\centering\small
+\rowcolors{2}{white}{black!4}
+\begin{tabularx}{\textwidth}{l r r X}
+\toprule
+\rowcolor{tablehead}\textcolor{white}{\textbf{Dimension}} & \textcolor{white}{\textbf{Low}} & \textcolor{white}{\textbf{High}} & \textcolor{white}{\textbf{Spread}} \\
+\midrule
+Category & office R\$30 & computers R\$1{,}251 & $\sim$40$\times$ \\
+Loyalty  & bronze R\$82 & platinum R\$202 & 2.5$\times$ \\
+Channel  & Google (base) & email & +64\% \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\textbf{Question:} given profile + session, (a) what is the order value and (b) which factors drive it?
+\vspace{2pt}
+\begin{critique}
+\column{0.5\textwidth}\textcolor{prosfr}{\textbf{+}} Clear decision framing; vivid example.\\
+\column{0.5\textwidth}\textcolor{consfr}{\textbf{$-$}} No cost-of-status-quo; KPI bar not stated.
+\end{critique}
+\end{frame}
+
+% ───────────────────────────────────────────────
+\section{Data Strategy}
+\begin{frame}{\insertsection}
+\textbf{Real data (Olist):} 9 tables --- what was bought, but \emph{not} how the customer behaved.\\[3pt]
+\textbf{Synthetic data:} 3 tables fill the gap --- \texttt{customer\_profile} (96k), \texttt{sessions} (99k), \texttt{session\_activity} (764k clickstream events).\\[4pt]
+\textbf{The key idea --- value-conditioned generation:}
+\[
+v_s = \frac{\log(1+y)-\mu_{\log y}}{\sigma_{\log y}}
+\]
+Each synthetic feature is nudged by the \emph{real} order value (income $r=0.51$; loyalty $2.5\times$ spread), while irrelevant features (gender, education) stay random.
+\vspace{2pt}
+\begin{critique}
+\column{0.5\textwidth}\textcolor{prosfr}{\textbf{+}} Solves missing data; principled; later validated.\\
+\column{0.5\textwidth}\textcolor{consfr}{\textbf{$-$}} Designed, not observed --- circularity risk.
+\end{critique}
+\end{frame}
+
+% ───────────────────────────────────────────────
+\section{Exploratory Data Analysis}
+\begin{frame}{\insertsection}
+\begin{columns}[T]
+\column{0.52\textwidth}
+\includegraphics[width=\textwidth]{01_target_distribution.png}\\[2pt]
+{\scriptsize Right-skewed (skew 9.37) $\to$ log transform $\to$ near-normal (0.17).}
+\column{0.48\textwidth}
+\textbf{Findings that drive later choices:}
+\begin{itemize}\setlength\itemsep{3pt}
+  \item Median R\$105, mean R\$160, max R\$13{,}664.
+  \item Category dominates (40$\times$ spread).
+  \item No feature pair $|r|>0.7$.
+  \item Session duration/cart scale with value.
+\end{itemize}
+\textcolor{insightfr}{$\star$ Every chart justifies a later modelling decision.}
+\end{columns}
+\vspace{2pt}
+\begin{critique}
+\column{0.5\textwidth}\textcolor{prosfr}{\textbf{+}} Visualisations earn their place.\\
+\column{0.5\textwidth}\textcolor{consfr}{\textbf{$-$}} No temporal/seasonality or missingness view.
+\end{critique}
+\end{frame}
+
+% ───────────────────────────────────────────────
+\section{Data Cleaning and Feature Engineering}
+\begin{frame}{\insertsection}
+\textbf{Cleaning:} drop 1{,}856 cancelled orders; translate 71 categories; impute timestamps; add geolocation, seller reputation, regional price indices.\\[4pt]
+\textbf{Deliberate choice:} \emph{do not} winsorize the target --- capping at R\$522 would erase the high-value orders that matter most. Keep the full range; handle outliers with $L_1$ loss instead.\\[4pt]
+\textbf{Features:} 73 columns $\to$ \textbf{182 features} (131 one-hot, 47 scaled, 3 target-encoded, 16 interactions, 3 flags); VIF removed 3 collinear.
+\vspace{2pt}
+\begin{critique}
+\column{0.5\textwidth}\textcolor{prosfr}{\textbf{+}} Co-designed outlier handling; rich features.\\
+\column{0.5\textwidth}\textcolor{consfr}{\textbf{$-$}} 182 dims risk overfitting; target-encoding leakage unclear.
+\end{critique}
+\end{frame}
+
+% ───────────────────────────────────────────────
+\section{Modelling and Evaluation}
+\begin{frame}{\insertsection --- Model Comparison}
+\textbf{Time-based split} (train $<$ 2018-04-01; test $\geq$) --- avoids temporal leakage.
+\begin{table}\centering\small
+\rowcolors{2}{white}{black!4}
+\begin{tabular}{l ccccc}
+\toprule
+\rowcolor{tablehead}\textcolor{white}{\textbf{Model}} & $\boldsymbol{R^2}$ & \textbf{MAE} & \textbf{WAPE} & \textbf{MedAPE} & \textbf{MAPE} \\
+\midrule
+Linear / Ridge & 0.74 & 318 & 193\% & 27\% & 34\% \\
+Random Forest  & 0.79 & 49 & 30\% & 22\% & 30\% \\
+\rowcolor{accentcolor!12}\textbf{XGBoost ($L_1$)} & \textbf{0.79} & \textbf{48} & \textbf{29\%} & \textbf{22\%} & \textbf{29\%} \\
+LightGBM (MAE) & 0.80 & 48 & 29\% & 22\% & 29\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+Linear models: decent $R^2$ but MAE $>$R\$300 --- $L_2$ is wrecked by outliers. Tree models with $L_1$ stay $<$R\$50.
+\vspace{1pt}
+\textcolor{consfr}{\textbf{$-$}} LightGBM edges XGBoost (0.80 vs 0.79) --- thin, untested margin. \textcolor{impfr}{\textbf{$\rightarrow$}} add bootstrap CIs.
+\end{frame}
+
+\begin{frame}{\insertsection --- Feature Importance (the payoff)}
+\begin{columns}[T]
+\column{0.55\textwidth}
+\includegraphics[width=\textwidth]{feature_importance.png}
+\column{0.45\textwidth}
+\textbf{13 of the top 20 features are synthetic.}\\[3pt]
+Top feature: \texttt{income$\times$loyalty} (14\%); then \texttt{total\_cart\_qty}, \texttt{n\_product\_views}.\\[6pt]
+\textcolor{insightfr}{$\star$ This converts the synthetic data from an untested assumption into an evidenced contribution --- the project's central validation.}
+\end{columns}
+\end{frame}
+
+% ───────────────────────────────────────────────
+\section{Deployment Architecture}
+\begin{frame}{\insertsection}
+\begin{itemize}\setlength\itemsep{5pt}
+  \item \textbf{FastAPI service:} \texttt{/predict} (30+ features $\to$ value + 80\% CI) and \texttt{/health}. Model + preprocessing serialised as \emph{one} artifact (prevents train/serve skew).
+  \item \textbf{Streamlit demo:} interactive sliders; shows prediction, CI, insights, and a SHAP breakdown. Standalone \texttt{app.py} is \textbf{live on Streamlit Community Cloud}.
+  \item \textbf{Dockerfile:} one reproducible image for orchestration.
+\end{itemize}
+\vspace{3pt}
+\textbf{Smoke test:} bronze/mobile/1-item $\to$ R\$83; platinum/desktop/5-item $\to$ R\$520 ($6.3\times$ spread).
+\vspace{2pt}
+\begin{critique}
+\column{0.5\textwidth}\textcolor{prosfr}{\textbf{+}} Production-shaped; live demo; CIs.\\
+\column{0.5\textwidth}\textcolor{consfr}{\textbf{$-$}} No auth/load test; no A/B or model registry.
+\end{critique}
+\end{frame}
+
+% ───────────────────────────────────────────────
+\section{Monitoring and Drift Detection}
+\begin{frame}{\insertsection}
+\begin{itemize}\setlength\itemsep{5pt}
+  \item \textbf{PSI drift detection:} per-feature Population Stability Index vs training; alert if PSI $>0.25$.
+  \item \textbf{Evidently dashboards:} data-drift report, regression-performance report, combined dashboard.
+  \item \textbf{Retraining triggers:} any feature PSI $>0.25$ \emph{or} rolling 7-day WAPE $>35\%$.
+\end{itemize}
+\vspace{3pt}
+\textcolor{insightfr}{$\star$ Watching both inputs (drift) and outcomes (WAPE) is the right pattern --- but with no live traffic yet, this is a \textbf{backtest/simulation}, not production monitoring.}
+\vspace{2pt}
+\begin{critique}
+\column{0.5\textwidth}\textcolor{prosfr}{\textbf{+}} Concrete thresholds; dual signals.\\
+\column{0.5\textwidth}\textcolor{consfr}{\textbf{$-$}} Not wired to auto-retrain or alerting.
+\end{critique}
+\end{frame}
+
+% ───────────────────────────────────────────────
+\section{Business Recommendations}
+\begin{frame}{\insertsection}
+Each recommendation is anchored to a numbered finding:
+\begin{table}\centering\small
+\rowcolors{2}{white}{black!4}
+\begin{tabularx}{\textwidth}{X l}
+\toprule
+\rowcolor{tablehead}\textcolor{white}{\textbf{Recommendation}} & \textcolor{white}{\textbf{Evidence}} \\
+\midrule
+Loyalty-tier upgrade programmes & $2.5\times$ bronze$\to$platinum (biggest lever) \\
+Invest in the email channel & +64\% vs Google organic \\
+Optimise desktop experience & +7\% median value \\
+Real-time cart upsell triggers & cart additions = \#3 feature \\
+Income$\times$loyalty personalisation & \#1 feature (14\%) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\begin{critique}
+\column{0.5\textwidth}\textcolor{prosfr}{\textbf{+}} Grounded in evidence, not platitudes.\\
+\column{0.5\textwidth}\textcolor{consfr}{\textbf{$-$}} No ROI; no prioritisation; no A/B plan.
+\end{critique}
+\end{frame}
+
+% ───────────────────────────────────────────────
+\section{Limitations and Future Work}
+\begin{frame}{\insertsection}
+\textbf{Limitations (candidly stated):}
+\begin{itemize}\setlength\itemsep{3pt}
+  \item Synthetic behaviour --- designed, not observed.
+  \item No product-level pricing (within-category value varies 100$\times$).
+  \item 97\% of customers have one order --- no lifetime-value/frequency features.
+  \item \textbf{KPI targets not met} (final $R^2=0.79$, MAE R\$48, WAPE 29\%).
+\end{itemize}
+\textbf{Future work:} real clickstream data; product pricing; sequence models (LSTM/transformer); external data.
+\vspace{2pt}
+\begin{critique}
+\column{0.5\textwidth}\textcolor{prosfr}{\textbf{+}} Honest; each limit has a fix path.\\
+\column{0.5\textwidth}\textcolor{consfr}{\textbf{$-$}} KPI-gap root cause not decomposed.
+\end{critique}
+\end{frame}
+
+% ───────────────────────────────────────────────
+\section{Overall Assessment}
+\begin{frame}{\insertsection --- Strengths \& Weaknesses}
+\begin{columns}[T]
+\column{0.5\textwidth}
+\textcolor{prosfr}{\textbf{Strengths}}
+\begin{itemize}\setlength\itemsep{3pt}\small
+  \item Genuinely end-to-end \& reproducible.
+  \item Novel idea (value-conditioned data), \emph{validated}.
+  \item Methodological rigour (time split, $L_1$, diagnostics).
+  \item Honest reporting (KPI gap disclosed).
+  \item Actually shipped (live demo + Docker).
+\end{itemize}
+\column{0.5\textwidth}
+\textcolor{consfr}{\textbf{Weaknesses}}
+\begin{itemize}\setlength\itemsep{3pt}\small
+  \item Data is synthetic, not real.
+  \item KPI targets not met.
+  \item Monitoring is a simulation.
+  \item Thin tuning detail; untested model margin.
+  \item Recommendations lack ROI.
+\end{itemize}
+\end{columns}
+\end{frame}
+
+\begin{frame}{\insertsection --- Highest-Leverage Improvements}
+\begin{enumerate}\setlength\itemsep{5pt}
+  \item \textbf{Get real clickstream data} --- the single biggest validity upgrade.
+  \item \textbf{Add product-level pricing} --- the report's own leading error source.
+  \item \textbf{Report uncertainty} --- bootstrap CIs + documented hyperparameter search.
+  \item \textbf{Close the deployment loop} --- auto-retraining, alerting, API auth/load tests.
+  \item \textbf{Quantify recommendations} --- ROI estimates + A/B test plans.
+  \item \textbf{Try sequence models} over raw clickstream.
+\end{enumerate}
+\vspace{4pt}
+\textcolor{insightfr}{$\star$ \textbf{Bottom line:} a strong, unusually complete project that answers its riskiest question --- "is the synthetic data any good?" --- with evidence. The clearest upgrade is also the most obvious: replace designed behaviour with real behaviour, and add product pricing.}
+\end{frame}
+
+\end{document}
