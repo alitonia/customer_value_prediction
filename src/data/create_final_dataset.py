@@ -16,7 +16,7 @@ class FinalDatasetCreator:
         self.merged_dir = config.paths.MERGED_DIR
 
     def create_final_dataset(self):
-        logger.info("Đang tạo final dataset...")
+        logger.info("Creating final dataset...")
 
         orders = pd.read_csv(self.processed_dir / config.data.CLEANED_ORDERS)
         sessions = pd.read_csv(
@@ -65,7 +65,7 @@ class FinalDatasetCreator:
 
         output_path = self.merged_dir / config.data.FINAL_DATASET
         df.to_csv(output_path, index=False)
-        logger.info(f"Đã lưu: {output_path}")
+        logger.info(f"Saved: {output_path}")
 
         return df
 

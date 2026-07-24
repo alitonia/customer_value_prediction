@@ -22,7 +22,7 @@ def objective(trial):
     # Drop ID
     df = df.drop(columns=["order_id", "session_id"], errors="ignore")
 
-    # Chuyển object → category
+    # Convert object -> category
     for col in df.select_dtypes(include=["object"]).columns:
         df[col] = df[col].astype("category")
 
@@ -78,7 +78,7 @@ def main():
     for key, value in trial.params.items():
         logger.info(f"    {key}: {value}")
 
-    # Lưu best params
+    # Save best params
     import json
 
     with open("best_lightgbm_params.json", "w") as f:

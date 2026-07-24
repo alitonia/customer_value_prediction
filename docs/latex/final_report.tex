@@ -510,8 +510,9 @@ views, searches).  The application displays the prediction, confidence
 interval, and contextual business insights.
 
 A standalone version of the Streamlit application (\texttt{app.py}) loads the
-model directly without requiring the FastAPI backend, enabling deployment as a
-HuggingFace Space.
+model directly without requiring the FastAPI backend, enabling one-click cloud
+deployment. The live demonstration is hosted on Streamlit Community Cloud at
+\url{https://customervalueprediction-em6ey436arqol6cehdwnuv.streamlit.app/}.
 
 \subsection{Containerisation}
 
@@ -624,7 +625,7 @@ indicators.
 
 This project demonstrates that a value-conditioned synthetic data generation
 strategy can produce behavioural features with genuine predictive power for
-order value estimation.  The final \textbf{XGBoost} model explains 79\% of variance in order value, achieving a Mean Absolute Error (MAE) of R\$48 and a Weighted Absolute Percentage Error (WAPE) of 29\%., with synthetic features dominating the importance ranking.  The end-to-end system---from data generation through deployment and monitoring---executes reproducibly with a single command and is packaged for cloud deployment via Docker and \href{https://huggingface.co/spaces/alitonia/customer_value_prediction}{HuggingFace Spaces}.
+order value estimation.  The final \textbf{XGBoost} model explains 79\% of variance in order value, achieving a Mean Absolute Error (MAE) of R\$48 and a Weighted Absolute Percentage Error (WAPE) of 29\%., with synthetic features dominating the importance ranking.  The end-to-end system---from data generation through deployment and monitoring---executes reproducibly with a single command and is packaged for cloud deployment via Docker, with a live demonstration hosted on \href{https://customervalueprediction-em6ey436arqol6cehdwnuv.streamlit.app/}{Streamlit Community Cloud}.
 
 Future improvements should focus on integrating real clickstream data,
 incorporating product-level pricing features, and exploring sequence-based

@@ -1,5 +1,5 @@
 """
-Centralized Configuration - Version ổn định
+Centralized Configuration - Stable version
 """
 
 from dataclasses import dataclass, field
@@ -13,9 +13,9 @@ from pathlib import Path
 
 @dataclass(frozen=True, slots=True)
 class PathConfig:
-    """Quản lý đường dẫn dự án"""
+    """Manages project paths."""
 
-    # Lên 2 cấp từ src/config.py → về thư mục gốc D:\DATA
+    # Two levels up from src/config.py -> project root
     ROOT_DIR: Path = field(
         default_factory=lambda: Path(__file__).resolve().parent.parent
     )
@@ -83,7 +83,7 @@ class PathConfig:
 
 @dataclass(frozen=True, slots=True)
 class DataConfig:
-    """Tên các file dữ liệu"""
+    """Data file names."""
 
     # Final & Modeling
     FINAL_DATASET: str = "final_dataset.csv"
@@ -104,7 +104,7 @@ class DataConfig:
 
 @dataclass(frozen=True, slots=True)
 class ModelConfig:
-    """Tham số mặc định cho các model"""
+    """Default parameters for the models."""
 
     LIGHTGBM_PARAMS: dict = field(
         default_factory=lambda: {
@@ -182,6 +182,6 @@ class Config:
     feature: FeatureConfig = field(default_factory=FeatureConfig)
 
 
-# Khởi tạo config và tạo thư mục
+# Initialize config and create directories
 config = Config()
 config.paths.create_directories()

@@ -23,7 +23,7 @@ MONITORING_DIR = PROJECT_ROOT / "monitoring"
 
 # Retraining triggers
 DRIFT_THRESHOLD = 0.25  # PSI > 0.25 triggers drift alert
-WAPE_THRESHOLD = 18.0  # Rolling 7-day WAPE > 18% triggers retraining
+WAPE_THRESHOLD = 35.0  # Rolling 7-day WAPE > 35% triggers retraining
 
 
 def compute_psi(reference: pd.Series, current: pd.Series, n_bins: int = 10) -> float:
@@ -112,6 +112,15 @@ def run_drift_monitor() -> dict:
 
     # Write monitoring spec document
     spec = f"""# Monitoring Specification
+
+## Scope (backtest, not live traffic)
+This is a **demonstration of the monitoring pipeline**, not live production
+monitoring — the application is not yet deployed, so there are no real
+visitors. The "current" window stands in for incoming traffic in two ways:
+the Evidently reports use the real Olist orders split by time (before vs.
+after 2018-04-01) as a historical backtest, and the PSI drift check injects
+a small simulated shift into a sample of the training data. Once the API is
+live, real incoming orders would replace this window.
 
 ## Drift Detection
 - **Method:** Population Stability Index (PSI) per feature

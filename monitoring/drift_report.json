@@ -1,29 +1,25 @@
 {
-  "n_features_monitored": 159,
-  "n_drifted": 2,
+  "n_features_monitored": 182,
+  "n_drifted": 1,
   "drift_threshold": 0.25,
-  "wape_threshold": 18.0,
-  "max_psi": 4.939852627401161,
+  "wape_threshold": 35.0,
+  "max_psi": 5.580296667221,
   "top_psi_features": {
-    "search_intensity": 4.939852627401161,
-    "n_events": 4.335407294974682,
-    "purchase_hour": 0.10011428565982933,
+    "n_product_views": 5.580296667221,
+    "seller_item_count": 0.09847403819038922,
     "registration_channel_paid_ads": 0.005832334112966182,
     "operating_system_windows": 0.0055262691683152934,
     "marital_status_married": 0.005275930319300859,
     "payment_type_credit_card": 0.005202707854906679,
     "operating_system_ios": 0.005143380389758802,
     "traffic_source_email": 0.0051414672533968385,
-    "n_add_to_cart": 0.00512368222252162
+    "is_logged_in": 0.005064305634250134,
+    "customer_order_count": 0.005063290132297683
   },
   "drifted_features": [
     [
-      "n_events",
-      4.335407294974682
-    ],
-    [
-      "search_intensity",
-      4.939852627401161
+      "n_product_views",
+      5.580296667221
     ]
   ],
   "retraining_triggered": true

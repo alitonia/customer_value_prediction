@@ -42,7 +42,7 @@ def main():
 
     model.fit(X, y)
 
-    # Predict on training data (để đánh giá nhanh)
+    # Predict on training data (for a quick check)
     pred_log = model.predict(X)
     pred = np.expm1(pred_log)
     truth = np.expm1(y)

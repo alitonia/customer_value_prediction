@@ -17,17 +17,17 @@ logger = setup_logger("evaluate_final_model")
 
 def main():
 
-    # 1. Load model đã tune
+    # 1. Load the tuned model
     model_path = config.paths.SAVED_MODEL_DIR / "best_lightgbm_tuned.pkl"
     model = joblib.load(model_path)
-    logger.info(f"Đã load model: {model_path}")
+    logger.info(f"Loaded model: {model_path}")
 
-    # 2. Load dữ liệu
+    # 2. Load data
     df = pd.read_csv(config.paths.MERGED_DIR / config.data.MODELING_DATASET)
 
     df = df.drop(columns=["order_id", "session_id"], errors="ignore")
 
-    # Chuyển object → category
+    # Convert object -> category
     for col in df.select_dtypes(include=["object"]).columns:
         df[col] = df[col].astype("category")
 
@@ -42,15 +42,15 @@ def main():
     )
 
     pred_log = model.predict(X_test)
-    pred = np.expm1(pred_log)  # Chuyển về order_value
+    pred = np.expm1(pred_log)  # Convert back to order_value
     truth = np.expm1(y_test)
 
-    # 5. Đánh giá
+    # 5. Evaluate
     logger.info(f"MAE     : {mae(truth, pred):.4f}")
     logger.info(f"WAPE    : {wape(truth, pred):.4f}")
     logger.info(f"MedAPE  : {medape(truth, pred):.4f}")
 
-    # 6. Lưu prediction
+    # 6. Save predictions
     result_df = pd.DataFrame(
         {
             "y_true_order_value": truth,
@@ -60,7 +60,7 @@ def main():
     )
     result_path = config.paths.REPORT_DIR / "test_predictions.csv"
     result_df.to_csv(result_path, index=False)
-    logger.info(f"\nĐã lưu prediction: {result_path}")
+    logger.info(f"\nSaved predictions: {result_path}")
 
     # 7. Feature Importance
     importance_df = pd.DataFrame(
@@ -69,9 +69,9 @@ def main():
 
     importance_path = config.paths.REPORT_DIR / "feature_importance.csv"
     importance_df.to_csv(importance_path, index=False)
-    logger.info(f"Đã lưu feature importance: {importance_path}")
+    logger.info(f"Saved feature importance: {importance_path}")
 
-    # 8. Vẽ biểu đồ Feature Importance (Top 15)
+    # 8. Plot feature importance (Top 15)
     plt.figure(figsize=(10, 7))
     sns.barplot(
         data=importance_df.head(15), x="importance", y="feature", palette="viridis"
@@ -83,7 +83,7 @@ def main():
 
     plot_path = config.paths.REPORT_DIR / "feature_importance.png"
     plt.savefig(plot_path, dpi=300, bbox_inches="tight")
-    logger.info(f"Đã lưu biểu đồ: {plot_path}")
+    logger.info(f"Saved plot: {plot_path}")
 
 
 if __name__ == "__main__":

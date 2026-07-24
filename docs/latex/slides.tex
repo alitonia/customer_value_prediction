@@ -3,9 +3,9 @@
 
 % ── Theme & colours ───────────────────────────────────────────
 \usetheme[progressbar=frametitle,block=fill]{metropolis}
-\definecolor{brandcolor}{HTML}{A31F34}
-\definecolor{accentcolor}{HTML}{2C3E50}
-\definecolor{lightcolor}{HTML}{FDF2F4}
+\definecolor{brandcolor}{HTML}{B91C1C}
+\definecolor{accentcolor}{HTML}{7F1D1D}
+\definecolor{lightcolor}{HTML}{FEF2F2}
 \definecolor{darkgray}{HTML}{2C3E50}
 \definecolor{lightgray}{HTML}{F2F3F4}
 \definecolor{gray}{HTML}{7F8C8D}
@@ -234,10 +234,11 @@
 
 \begin{frame}{Target Distribution}
   \begin{columns}[T]
-    \column{0.55\textwidth}
-    \includegraphics[width=\textwidth]{01_target_distribution.png}
+    \column{0.62\textwidth}
+    \centering
+    \includegraphics[width=1.05\textwidth]{01_target_distribution.png}
 
-    \column{0.42\textwidth}
+    \column{0.36\textwidth}
     \textbf{Key statistics:}
     \begin{itemize}
       \item Median: R\$105
@@ -270,14 +271,14 @@
 
 \begin{frame}{Session Behavior \& Multicollinearity}
   \begin{columns}[T]
-    \column{0.48\textwidth}
+    \column{0.5\textwidth}
     \centering
-    \includegraphics[width=1.0\textwidth]{08_session_behavior_vs_value.png}\\[4pt]
+    \includegraphics[width=1.15\textwidth]{08_session_behavior_vs_value.png}\\[4pt]
     {\small\textbf{Session Behavior:} Duration and cart additions scale with higher-value baskets.}
 
-    \column{0.48\textwidth}
+    \column{0.5\textwidth}
     \centering
-    \includegraphics[width=1.0\textwidth]{09_correlation_heatmap.png}\\[4pt]
+    \includegraphics[width=1.15\textwidth]{09_correlation_heatmap.png}\\[4pt]
     {\small\textbf{Correlation:} No independent features exceed $|r|=0.7$, mitigating multicollinearity.}
   \end{columns}
 \end{frame}
@@ -392,7 +393,7 @@
 
 \begin{frame}{Feature Importance (Top 20)}
   \centering
-  \includegraphics[width=0.85\textwidth]{feature_importance.png}
+  \includegraphics[width=1.0\textwidth]{feature_importance.png}
 \end{frame}
 
 \begin{frame}{Residual Analysis}
@@ -434,7 +435,7 @@
     \begin{itemize}
       \item Sidebar controls for all inputs
       \item Real-time business insights
-      \item Standalone version for HF Spaces
+      \item Standalone version for cloud deployment
     \end{itemize}
 
     \column{0.48\textwidth}
@@ -453,7 +454,7 @@
     \textbf{Deployment}
     \begin{itemize}
       \item Dockerfile for containerisation
-      \item HuggingFace Spaces (Streamlit)
+      \item Streamlit Community Cloud (live demo)
       \item \texttt{run\_pipeline.sh}: single-command E2E
     \end{itemize}
   \end{columns}
@@ -584,8 +585,7 @@
   {\LARGE\bfseries\color{brandcolor} Thank You}\\[12pt]
   {\large\color{accentcolor} Questions \& Discussion}\\[20pt]
   {\small\color{gray}
-    \textbf{Repository:} \texttt{github.com/alitonia/customer\_value\_prediction}\\[4pt]
-    \textbf{Live Demo:} \texttt{huggingface.co/spaces/alitonia/customer\_value\_prediction}\\[4pt]
+    \textbf{Live Demo:} \texttt{customervalueprediction-em6ey436arqol6cehdwnuv.streamlit.app}\\[4pt]
     Brazilian E-Commerce Public Dataset (Olist) --- 99{,}441 orders
   }
   \vfill

@@ -1,7 +1,7 @@
 """Validation script for synthetic data (Task 1.5).
 
-Runs all checkpoints from docs/synthetic_data_schema.md §Validation and
-docs/data_dictionary.md. Prints a PASS/FAIL report.
+Runs all checkpoints from docs/data_dictionary.md (Validation Checkpoints
+section). Prints a PASS/FAIL report.
 
 Usage:
     python -m src.data.validate_synthetic [--synthetic-dir data/synthetic] [--raw-dir data/raw]

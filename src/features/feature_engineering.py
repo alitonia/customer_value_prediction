@@ -24,7 +24,7 @@ class FeatureEngineer(BaseEstimator, TransformerMixin):
         self.model_dir = config.paths.SAVED_MODEL_DIR
         self.model_dir.mkdir(parents=True, exist_ok=True)
 
-        # Chỉ lưu danh sách để tham khảo, không encode ở đây
+        # Store the list for reference only; encoding happens later
         self.categorical_columns = ["device_type", "referral_channel"]
 
         self.encoder = OneHotEncoder(handle_unknown="ignore", sparse_output=False)
@@ -42,7 +42,7 @@ class FeatureEngineer(BaseEstimator, TransformerMixin):
         self.duration_threshold = X["session_duration_seconds"].quantile(0.75)
         self.pages_threshold = X["pages_viewed"].quantile(0.75)
 
-        # Fit encoder (dùng sau trong train.py)
+        # Fit encoder (used later in train.py)
         if all(col in X.columns for col in self.categorical_columns):
             self.encoder.fit(X[self.categorical_columns])
 
@@ -50,7 +50,7 @@ class FeatureEngineer(BaseEstimator, TransformerMixin):
         return self
 
     # ==========================================================
-    # TRANSFORM (Chỉ tạo feature, KHÔNG encode)
+    # TRANSFORM (create features only; no encoding)
     # ==========================================================
     def transform(self, X: pd.DataFrame) -> pd.DataFrame:
 
@@ -100,7 +100,7 @@ class FeatureEngineer(BaseEstimator, TransformerMixin):
         df["engagement_x_discount"] = df["engagement_score"] * df["discount_amount_pct"]
         df["cart_abandon_score"] = df["pages_viewed"] - df["cart_additions"]
 
-        # Tạo categorical mới (giữ nguyên để train.py xử lý)
+        # Create new categoricals (left as-is for train.py to handle)
         df["delivery_speed"] = pd.cut(
             df["delivery_days"],
             bins=[0, 3, 7, 14, np.inf],
@@ -113,8 +113,8 @@ class FeatureEngineer(BaseEstimator, TransformerMixin):
             labels=["none", "low", "medium", "high"],
         ).astype(str)
 
-        # KHÔNG drop và KHÔNG encode device_type, referral_channel ở đây
-        # Các cột này sẽ được giữ nguyên để train.py fit & transform
+        # Do NOT drop or encode device_type / referral_channel here;
+        # they are kept as-is so train.py can fit & transform them
 
         # Final cleaning
         df = df.replace([np.inf, -np.inf], np.nan)
@@ -142,7 +142,7 @@ class FeatureEngineer(BaseEstimator, TransformerMixin):
         logger.info(f"Loading from: {input_path}")
 
         if not input_path.exists():
-            raise FileNotFoundError(f"Không tìm thấy file: {input_path}")
+            raise FileNotFoundError(f"File not found: {input_path}")
 
         df = pd.read_csv(input_path)
         logger.info(f"Original shape: {df.shape}")

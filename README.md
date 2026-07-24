@@ -60,7 +60,6 @@ data/
 └── processed/          Cleaned data, feature matrix, preprocessor (committed)
 models/                 Serialized XGBoost artifact
 docs/                   Report, slides, data dictionary, schema, KPIs
-scripts/                Packaging script for deliverables zip
 run_pipeline.sh         One-command end-to-end pipeline
 Dockerfile              Container image for cloud deployment
 ```
@@ -116,8 +115,7 @@ Time-based train/test split at 2018-04-01 (65,124 train / 32,460 test). XGBoost 
 | `docs/final_report.pdf` | Complete project report (Centralized) |
 | `docs/slides.pdf` | Presentation slides (PDF format) |
 | `docs/slides.pptx` | Presentation slides (Editable PPTX format) |
-| `docs/data_dictionary.md` | Every synthetic field: type, range, generation logic |
-| `docs/synthetic_data_schema.md` | ERD-aligned schema with causal design rationale |
+| `docs/data_dictionary.md` | Every synthetic field: type, range, generation logic, plus ERD integration and causal design rationale |
 | `docs/demo_walkthrough.md` | Step-by-step guide for running the demo |
 
 ---
@@ -130,6 +128,4 @@ Tracked at [GitHub Projects #5](https://github.com/users/alitonia/projects/5). 4
 
 ## Releases
 
-Complete deliverables package (92MB zip, 78 files) available at [v1.7.0](https://github.com/alitonia/customer_value_prediction/releases/tag/v1.7.0).
-
-Regenerate locally: `bash scripts/package_deliverables.sh`
+Complete deliverables package available at [v1.7.0](https://github.com/alitonia/customer_value_prediction/releases/tag/v1.7.0). The package is organised into the five required deliverables — source code, data dictionary, deployed API + demo, monitoring, and report & slides.

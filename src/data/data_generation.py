@@ -32,7 +32,7 @@ class BehavioralSessionGenerator:
         self.orders["item_count"] = self.orders["item_count"].fillna(1).astype(int)
 
     def generate_all(self):
-        logger.info("Đang sinh behavioral sessions...")
+        logger.info("Generating behavioral sessions...")
 
         self.load_real_orders()
         n = len(self.orders)
@@ -78,7 +78,7 @@ class BehavioralSessionGenerator:
 
         output_path = self.synthetic_dir / config.data.BEHAVIORAL_SESSIONS
         behavioral_df.to_csv(output_path, index=False)
-        logger.info(f"Đã lưu: {output_path}")
+        logger.info(f"Saved: {output_path}")
 
         return behavioral_df
 

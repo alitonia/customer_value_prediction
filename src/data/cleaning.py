@@ -17,7 +17,7 @@ class DataCleaner:
         self.processed_dir = config.paths.PROCESSED_DIR
 
     def clean_orders(self):
-        logger.info("Đang xử lý orders...")
+        logger.info("Processing orders...")
 
         orders = pd.read_csv(self.raw_dir / "olist_orders_dataset.csv")
         customers = pd.read_csv(self.raw_dir / "olist_customers_dataset.csv")
@@ -57,12 +57,12 @@ class DataCleaner:
 
         output_path = self.processed_dir / config.data.CLEANED_ORDERS
         df.to_csv(output_path, index=False)
-        logger.info(f"Đã lưu: {output_path.name} ({len(df):,} dòng)")
+        logger.info(f"Saved: {output_path.name} ({len(df):,} rows)")
 
         return df
 
     def clean_behavioral_sessions(self):
-        logger.info("Đang xử lý behavioral_sessions...")
+        logger.info("Processing behavioral_sessions...")
 
         df = pd.read_csv(self.synthetic_dir / config.data.BEHAVIORAL_SESSIONS)
 
@@ -78,15 +78,15 @@ class DataCleaner:
 
         output_path = self.processed_dir / config.data.CLEANED_BEHAVIORAL_SESSIONS
         df.to_csv(output_path, index=False)
-        logger.info(f"Đã lưu: {output_path.name} ({len(df):,} dòng)")
+        logger.info(f"Saved: {output_path.name} ({len(df):,} rows)")
 
         return df
 
     def run(self):
-        logger.info("=== BẮT ĐẦU CLEANING DATA ===")
+        logger.info("=== STARTING DATA CLEANING ===")
         self.clean_orders()
         self.clean_behavioral_sessions()
-        logger.info("=== HOÀN TẤT CLEANING ===")
+        logger.info("=== CLEANING COMPLETE ===")
 
 
 if __name__ == "__main__":

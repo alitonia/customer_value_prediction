@@ -127,10 +127,19 @@ def _build_feature_vector(req: PredictionRequest) -> pd.DataFrame:
         dummies = pd.get_dummies(df[onehot_cols], dtype=np.float32)
         df = pd.concat([df, dummies], axis=1)
 
-    # Scale numericals
-    num_cols = [c for c in _numerical_cols if c in df.columns]
-    if num_cols:
-        df[num_cols] = _scaler.transform(df[num_cols].fillna(0))
+    # Scale numericals — present ALL columns the scaler saw at fit time;
+    # features not derivable from the request default to 0 (≈ training mean)
+    num_frame = pd.DataFrame(0.0, index=df.index, columns=_numerical_cols)
+    for c in _numerical_cols:
+        if c in df.columns:
+            num_frame[c] = df[c]
+    scaled = pd.DataFrame(
+        _scaler.transform(num_frame.fillna(0.0)),
+        index=df.index,
+        columns=_numerical_cols,
+    )
+    for c in _numerical_cols:
+        df[c] = scaled[c]
 
     # Ensure all feature columns present (build missing cols in one concat)
     missing = {col: 0.0 for col in _feature_cols if col not in df.columns}
