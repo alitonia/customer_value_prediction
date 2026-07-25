@@ -252,3 +252,77 @@ def project(a):
     coord = L["pca"].transform(vec)[0]
     cluster = int(L["kmeans"].predict(vec)[0])
     return {"coord": [float(coord[0]), float(coord[1])], "cluster": cluster}
+
+
+# Features derived from the REAL Olist data (vs the synthetic behavioural data).
+_REAL_PREFIXES = (
+    "primary_category", "seller_", "cat_avg_price", "cat_order_count",
+    "cat_std_price", "cust_seller_distance", "geolocation", "regional_price",
+    "payment_", "review_score", "delivery_days", "purchase_", "is_weekend",
+)
+
+
+def _is_synthetic(name):
+    if name == "item_count":
+        return False
+    return not any(name.startswith(p) for p in _REAL_PREFIXES)
+
+
+def global_importance(_unused=None):
+    """Top-20 global feature importances (gain), labelled synthetic vs real."""
+    _init()
+    model = _S["art"]["model"]
+    fc = list(_S["art"]["feature_columns"])
+    imp = np.asarray(model.feature_importances_, dtype=float)
+    order = np.argsort(imp)[::-1][:20]
+    return [
+        {"name": fc[i], "importance": float(imp[i]), "synthetic": _is_synthetic(fc[i])}
+        for i in order
+    ]
+
+
+def partial_dependence(req):
+    """Partial dependence of the predicted order value on one numerical feature.
+
+    req = {"feature": name, "n_grid": int, "n_sample": int}
+    Returns {"feature", "grid_raw": [...], "avg_brl": [...]} — the grid is in the
+    feature's raw units (inverse-scaled) and avg_brl is the mean predicted order
+    value (R$) across the sample at each grid point.
+    """
+    _init()
+    feature = req["feature"]
+    n_grid = int(req.get("n_grid", 20))
+    n_sample = int(req.get("n_sample", 1200))
+
+    if "pdp_sample" not in _S:
+        feats = pd.read_parquet(ROOT / "data" / "processed" / "features.parquet")
+        fc = list(_S["art"]["feature_columns"])
+        X = feats.reindex(columns=fc, fill_value=0.0)
+        rng = np.random.default_rng(7)
+        idx = rng.choice(len(X), min(n_sample, len(X)), replace=False)
+        _S["pdp_sample"] = X.iloc[idx].reset_index(drop=True)
+    Xs = _S["pdp_sample"]
+
+    model = _S["art"]["model"]
+    numerical_cols = list(_S["pre"]["numerical_cols"])
+    scaler = _S["pre"]["scaler"]
+    cols = list(Xs.columns)
+    if feature not in numerical_cols or feature not in cols:
+        return {"feature": feature, "grid_raw": [], "avg_brl": []}
+
+    col = Xs[feature].to_numpy(dtype=float)
+    lo, hi = float(np.nanmin(col)), float(np.nanmax(col))
+    grid_scaled = np.linspace(lo, hi, n_grid)
+
+    fi = numerical_cols.index(feature)
+    grid_raw = (grid_scaled * float(scaler.scale_[fi]) + float(scaler.mean_[fi])).tolist()
+
+    base = Xs.to_numpy(dtype=float)
+    ci = cols.index(feature)
+    avg_brl = []
+    for gv in grid_scaled:
+        Xm = base.copy()
+        Xm[:, ci] = gv
+        avg_brl.append(float(np.expm1(model.predict(Xm)).mean()))
+
+    return {"feature": feature, "grid_raw": grid_raw, "avg_brl": avg_brl}

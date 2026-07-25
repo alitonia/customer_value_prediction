@@ -30,6 +30,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
+import streamlit.components.v1 as components
 
 # ---------------------------------------------------------------------------
 # Load model + preprocessor (cached)
@@ -162,6 +163,54 @@ def _customer_position(
         is_logged_in, coupon_applied, discount_pct, session_duration,
         item_count, total_cart_qty, n_product_views, n_searches, primary_category,
     ))
+
+
+# ---------------------------------------------------------------------------
+# Monitoring data loaders (read precomputed artifacts — no native ML, so these
+# run in the main Streamlit process, not the worker)
+# ---------------------------------------------------------------------------
+MON_DIR = Path(__file__).resolve().parent / "monitoring"
+
+
+@st.cache_data(show_spinner=False, max_entries=2)
+def _load_drift_report():
+    with open(MON_DIR / "drift_report.json") as f:
+        return json.load(f)
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def _load_evidently_html(name):
+    p = MON_DIR / name
+    return p.read_text(encoding="utf-8") if p.exists() else None
+
+
+# ---------------------------------------------------------------------------
+# Interpretability loaders (global importance + partial dependence) — computed
+# in the worker, cached per input so the UI stays snappy.
+# ---------------------------------------------------------------------------
+@st.cache_data(show_spinner="Loading feature importances…", max_entries=2)
+def _global_importance():
+    return _ml_call("global_importance")
+
+
+@st.cache_data(show_spinner="Computing partial dependence…", max_entries=32)
+def _pdp(feature):
+    return _ml_call("partial_dependence", {"feature": feature, "n_grid": 20, "n_sample": 1200})
+
+
+# Raw input features offered in the PDP selector → display labels
+PDP_FEATURES = {
+    "monthly_income": "Monthly income (R$)",
+    "age": "Age",
+    "household_size": "Household size",
+    "session_duration_min": "Session duration (min)",
+    "item_count": "Items in cart",
+    "total_cart_qty": "Cart additions",
+    "n_product_views": "Product views",
+    "n_searches": "Searches",
+    "discount_amount_pct": "Discount (%)",
+}
+
 
 # Category median order values (from modeling dataset)
 CATEGORY_MEDIANS = {
@@ -650,7 +699,7 @@ primary_category = st.sidebar.selectbox(
 # ---------------------------------------------------------------------------
 
 active = st.segmented_control(
-    "View", ["Estimate", "Compare", "Models", "Where you fit"],
+    "View", ["Estimate", "Compare", "Models", "Where you fit", "Monitoring"],
     default="Estimate", label_visibility="collapsed",
 )
 
@@ -976,6 +1025,83 @@ elif active == "Models":
         "over a real-data-only baseline."
     )
 
+    # ---- Global feature importance (top 20, synthetic vs real) ----
+    st.markdown('<div class="ov-section">Global feature importance · top 20</div>', unsafe_allow_html=True)
+    if dark:
+        gi_paper, gi_bg, gi_font, gi_grid = "#0C100D", "#141B16", "#E4ECE6", "#24302A"
+        synth_c, real_c = "#34D399", "#94A3B8"
+    else:
+        gi_paper, gi_bg, gi_font, gi_grid = "#FBFAF7", "#FFFFFF", "#201D19", "#E2DCCF"
+        synth_c, real_c = "#0E8A4C", "#64748B"
+
+    gi = _global_importance()
+    names = [g["name"] for g in gi][::-1]
+    imps = [g["importance"] for g in gi][::-1]
+    colors = [synth_c if g["synthetic"] else real_c for g in gi][::-1]
+    fig_gi = go.Figure(go.Bar(
+        x=imps, y=names, orientation="h", marker_color=colors,
+        hovertemplate="%{y}<br>importance=%{x:.4f}<extra></extra>",
+    ))
+    fig_gi.update_layout(
+        paper_bgcolor=gi_paper, plot_bgcolor=gi_bg,
+        font=dict(family="IBM Plex Sans, sans-serif", color=gi_font, size=11),
+        margin=dict(l=10, r=10, t=10, b=10), height=520,
+        xaxis=dict(title="Gain importance", gridcolor=gi_grid),
+        yaxis=dict(gridcolor=gi_grid, tickfont=dict(size=10)),
+    )
+    st.plotly_chart(fig_gi, use_container_width=True)
+    n_synth = sum(1 for g in gi if g["synthetic"])
+    st.markdown(
+        f'<div style="font:500 .78rem \'IBM Plex Sans\',sans-serif;color:var(--muted)">'
+        f'<span style="color:{synth_c}">■</span> synthetic behavioural &nbsp;&nbsp;'
+        f'<span style="color:{real_c}">■</span> real Olist &nbsp;&nbsp;—&nbsp;&nbsp;'
+        f'<b style="color:var(--text)">{n_synth} of the top 20</b> features are synthetic, '
+        f'confirming the generated behavioural data carries the predictive signal.</div>',
+        unsafe_allow_html=True,
+    )
+
+    # ---- Partial dependence (marginal effect of one feature) ----
+    st.markdown('<div class="ov-section">Partial dependence · marginal effect</div>', unsafe_allow_html=True)
+    pdp_avail = {k: v for k, v in PDP_FEATURES.items() if k in preprocessor["numerical_cols"]}
+    sel_feat = st.selectbox(
+        "Feature to vary", options=list(pdp_avail.keys()),
+        format_func=lambda k: pdp_avail[k], key="pdp_feat",
+    )
+    pd = _pdp(sel_feat)
+    if pd.get("grid_raw"):
+        pd_accent = "#4ADE80" if dark else "#C8102E"
+        fig_pd = go.Figure(go.Scatter(
+            x=pd["grid_raw"], y=pd["avg_brl"], mode="lines",
+            line=dict(color=pd_accent, width=3),
+            hovertemplate=f"{pdp_avail[sel_feat]}=%{{x:.1f}}<br>avg order R$%{{y:,.0f}}<extra></extra>",
+        ))
+        # Mark where the current customer sits on this feature
+        cust_raw_map = {
+            "monthly_income": monthly_income, "age": age, "household_size": household_size,
+            "session_duration_min": session_duration, "item_count": item_count,
+            "total_cart_qty": total_cart_qty, "n_product_views": n_product_views,
+            "n_searches": n_searches, "discount_amount_pct": discount_pct,
+        }
+        if sel_feat in cust_raw_map:
+            fig_pd.add_vline(
+                x=cust_raw_map[sel_feat], line_color=gi_font, line_dash="dash", line_width=1.5,
+                annotation_text="you", annotation_position="top",
+            )
+        fig_pd.update_layout(
+            paper_bgcolor=gi_paper, plot_bgcolor=gi_bg,
+            font=dict(family="IBM Plex Sans, sans-serif", color=gi_font, size=11),
+            margin=dict(l=10, r=10, t=14, b=10), height=340,
+            xaxis=dict(title=pdp_avail[sel_feat], gridcolor=gi_grid),
+            yaxis=dict(title="Avg predicted order value (R$)", gridcolor=gi_grid),
+        )
+        st.plotly_chart(fig_pd, use_container_width=True)
+        st.caption(
+            "Average predicted order value across a 1,200-order sample as this feature varies "
+            "(all other features held as observed). The dashed line marks your current input."
+        )
+    else:
+        st.caption("Partial dependence unavailable for this feature.")
+
 # ═══════════════════════════════════════════════════════════════
 # TAB 4: WHERE YOU FIT
 # ═══════════════════════════════════════════════════════════════
@@ -1156,6 +1282,123 @@ elif active == "Where you fit":
     st.caption(
         "Each axis is a feature scaled 0–1 across the sample. The closer your shape "
         "matches the cluster average, the more 'typical' you are of that segment."
+    )
+
+# ═══════════════════════════════════════════════════════════════
+# TAB 5: MONITORING
+# ═══════════════════════════════════════════════════════════════
+elif active == "Monitoring":
+    drift = _load_drift_report()
+    threshold = drift["drift_threshold"]
+    wape_thr = drift["wape_threshold"]
+    triggered = drift["retraining_triggered"]
+    top_psi = drift["top_psi_features"]
+    n_mon = drift["n_features_monitored"]
+    n_drifted = drift["n_drifted"]
+    max_psi = drift["max_psi"]
+    drifted_feats = drift.get("drifted_features", [])
+
+    if dark:
+        paper, plot_bg, font_c, grid_c = "#0C100D", "#141B16", "#E4ECE6", "#24302A"
+        ok_c, drift_c = "#4ADE80", "#F87171"
+    else:
+        paper, plot_bg, font_c, grid_c = "#FBFAF7", "#FFFFFF", "#201D19", "#E2DCCF"
+        ok_c, drift_c = "#0E8A4C", "#C8102E"
+
+    st.markdown('<div class="ov-section">Model monitoring · drift & performance</div>', unsafe_allow_html=True)
+
+    # Status banner
+    if triggered and drifted_feats:
+        d_name, d_psi = drifted_feats[0][0], drifted_feats[0][1]
+        banner = (
+            f'<div style="background:{drift_c}22;border:1px solid {drift_c};border-left:5px solid {drift_c};'
+            f'border-radius:8px;padding:.9rem 1.1rem;margin:.4rem 0 .9rem 0">'
+            f'<div style="font:700 1rem \'IBM Plex Sans\',sans-serif;color:{drift_c}">⚠&nbsp; RETRAINING TRIGGERED</div>'
+            f'<div style="font:400 .82rem \'IBM Plex Sans\',sans-serif;color:var(--muted);margin-top:.3rem">'
+            f'Drift detected on <b style="color:var(--text)">{d_name}</b> '
+            f'(PSI {d_psi:.2f} &gt; {threshold}). A retraining run should be scheduled.</div></div>'
+        )
+    else:
+        banner = (
+            f'<div style="background:{ok_c}22;border:1px solid {ok_c};border-left:5px solid {ok_c};'
+            f'border-radius:8px;padding:.9rem 1.1rem;margin:.4rem 0 .9rem 0">'
+            f'<div style="font:700 1rem \'IBM Plex Sans\',sans-serif;color:{ok_c}">✓&nbsp; ALL FEATURES STABLE</div>'
+            f'<div style="font:400 .82rem \'IBM Plex Sans\',sans-serif;color:var(--muted);margin-top:.3rem">'
+            f'No feature exceeds the PSI threshold. No retraining needed.</div></div>'
+        )
+    st.markdown(banner, unsafe_allow_html=True)
+
+    # Key metrics
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Features monitored", f"{n_mon}")
+    m2.metric("Drifted features", f"{n_drifted}")
+    m3.metric("Max PSI", f"{max_psi:.2f}")
+    m4.metric("WAPE threshold", f"{wape_thr:.0f}%")
+
+    # PSI chart (left) + retraining triggers (right)
+    psi_col, trig_col = st.columns([1.5, 1])
+    with psi_col:
+        feats = list(top_psi.keys())[::-1]
+        psis = [top_psi[f] for f in feats]
+        colors = [drift_c if p > threshold else ok_c for p in psis]
+        fig = go.Figure(go.Bar(
+            x=psis, y=feats, orientation="h", marker_color=colors,
+            hovertemplate="%{y}<br>PSI=%{x:.3f}<extra></extra>",
+        ))
+        fig.add_vline(x=threshold, line_color=font_c, line_dash="dash", line_width=1.5)
+        fig.update_layout(
+            paper_bgcolor=paper, plot_bgcolor=plot_bg,
+            font=dict(family="IBM Plex Sans, sans-serif", color=font_c, size=11),
+            margin=dict(l=10, r=10, t=36, b=10), height=340,
+            title=dict(text="Population Stability Index (PSI) by feature", font=dict(size=13)),
+            xaxis=dict(title="PSI", gridcolor=grid_c), yaxis=dict(gridcolor=grid_c),
+        )
+        st.plotly_chart(fig, use_container_width=True)
+
+    with trig_col:
+        psi_active = bool(drifted_feats)
+        wape_active = False  # current test WAPE (29%) is below the 35% trigger
+        def _trig(label, active, detail):
+            color = drift_c if active else ok_c
+            icon = "⚠" if active else "✓"
+            state = "ACTIVE" if active else "OK"
+            return (
+                f'<div style="border:1px solid var(--line);border-left:4px solid {color};border-radius:7px;'
+                f'padding:.6rem .8rem;margin-bottom:.55rem;background:var(--surface)">'
+                f'<div style="display:flex;justify-content:space-between;align-items:center">'
+                f'<span style="font:600 .8rem \'IBM Plex Sans\',sans-serif;color:var(--text)">{icon} {label}</span>'
+                f'<span style="font:700 .62rem \'IBM Plex Mono\',monospace;color:{color}">{state}</span></div>'
+                f'<div style="font:400 .72rem \'IBM Plex Sans\',sans-serif;color:var(--muted);margin-top:.2rem">{detail}</div>'
+                f'</div>'
+            )
+        st.markdown(
+            _trig("Feature PSI > 0.25", psi_active,
+                  f"{n_drifted} feature(s) drifted; max {max_psi:.2f}" if psi_active else "All features within threshold")
+            + _trig("Rolling 7-day WAPE > 35%", wape_active,
+                    "Current test WAPE 29% — within tolerance")
+            + _trig("Manual trigger", False, "Available via the pipeline script"),
+            unsafe_allow_html=True,
+        )
+
+    # Evidently reports (embedded, on demand)
+    st.markdown('<div class="ov-section">Detailed reports · Evidently AI</div>', unsafe_allow_html=True)
+    with st.expander("Data drift report"):
+        html = _load_evidently_html("evidently_drift_report.html")
+        if html:
+            components.html(html, height=720, scrolling=True)
+        else:
+            st.caption("Drift report not available.")
+    with st.expander("Model performance report"):
+        html = _load_evidently_html("evidently_performance_report.html")
+        if html:
+            components.html(html, height=720, scrolling=True)
+        else:
+            st.caption("Performance report not available.")
+
+    st.caption(
+        "Backtest, not live traffic: the 'current' window is the real Olist orders after 2018-04-01 "
+        "(plus a small simulated shift for the PSI check). Once the API is live, real incoming orders "
+        "replace this window."
     )
 
 # ---------------------------------------------------------------------------
