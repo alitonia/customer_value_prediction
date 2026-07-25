@@ -421,6 +421,33 @@ predictions fall within 21\% of the actual order value.  Five-fold
 cross-validation on the training set was used for model selection and
 hyperparameter stability assessment.
 
+\subsection{Synthetic Data Lift (Ablation Study)}
+\label{sec:ablation}
+
+To quantify the impact of the simulated behavioural clickstream data, an ablation study was performed comparing a baseline model trained exclusively on the 89 real Olist features against the full 182-feature model (Table~\ref{tab:ablation}).
+
+\begin{table}[H]
+\centering
+\small
+\rowcolors{2}{white}{tablealt}
+\begin{tabular}{l c c c c}
+\toprule
+\rowcolor{tablehead}
+\textcolor{white}{\textbf{Feature Set}} & \textcolor{white}{$\boldsymbol{R^{2}}$} & \textcolor{white}{\textbf{MAE}} & \textcolor{white}{\textbf{WAPE (\%)}} & \textcolor{white}{\textbf{MedAPE (\%)}} \\
+\midrule
+Real Olist only (89 features) & 0.624 & R\$62.66 & 38.1 & 24.6 \\
+Full (real + synthetic, 182 features) & 0.794 & R\$48.28 & 29.4 & 21.6 \\
+\midrule
+\rowcolor{accentcolor!15}
+\textbf{Synthetic Lift} & \textbf{+0.170 (+27\%)} & \textbf{--R\$14.38 (--23\%)} & \textbf{--8.7 pp} & \textbf{--3.0 pp} \\
+\bottomrule
+\end{tabular}
+\caption{Ablation study demonstrating the predictive lift provided by the synthetic behavioural data over the real-world baseline.}
+\label{tab:ablation}
+\end{table}
+
+The real data alone establishes a respectable baseline ($R^{2} = 0.624$). The addition of the synthetic features drives a 27\% relative improvement in variance explained and a 23\% reduction in Mean Absolute Error. This explicitly validates the core premise of the project: while transactional data alone provides a solid foundation, incorporating session-level behavioural data (were it collected in production) would yield substantially more accurate order value predictions.
+
 \subsection{Feature Importance Analysis}
 
 The feature importance ranking from XGBoost provides the central validation of
