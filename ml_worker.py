@@ -80,6 +80,7 @@ def _build_row(a):
         "item_count": ic, "total_cart_qty": tc,
         "n_product_views": pv, "n_searches": ns,
         "primary_category": a["primary_category"],
+        "seller_avg_price": a.get("seller_avg_price", 121.42),
         "browser": "chrome", "operating_system": "android",
         "landing_page": "/", "ip_country": "BR", "ip_region": "SP",
         "marital_status": "single", "registration_channel": "organic",

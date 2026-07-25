@@ -129,6 +129,7 @@ def _input_dict(
     preferred_device, age, device_type, traffic_source, traffic_medium,
     is_logged_in, coupon_applied, discount_pct, session_duration,
     item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+    seller_avg_price,
 ):
     return dict(
         monthly_income=monthly_income, household_size=household_size,
@@ -139,7 +140,7 @@ def _input_dict(
         discount_pct=discount_pct, session_duration=session_duration,
         item_count=item_count, total_cart_qty=total_cart_qty,
         n_product_views=n_product_views, n_searches=n_searches,
-        primary_category=primary_category,
+        primary_category=primary_category, seller_avg_price=seller_avg_price,
     )
 
 
@@ -155,6 +156,7 @@ def _customer_position(
     preferred_device, age, device_type, traffic_source, traffic_medium,
     is_logged_in, coupon_applied, discount_pct, session_duration,
     item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+    seller_avg_price,
 ):
     """Project the current customer into the landscape (worker subprocess)."""
     return _ml_call("project", _input_dict(
@@ -162,6 +164,7 @@ def _customer_position(
         preferred_device, age, device_type, traffic_source, traffic_medium,
         is_logged_in, coupon_applied, discount_pct, session_duration,
         item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+        seller_avg_price,
     ))
 
 
@@ -371,6 +374,7 @@ def compute_prediction(
     preferred_device, age, device_type, traffic_source, traffic_medium,
     is_logged_in, coupon_applied, discount_pct, session_duration,
     item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+    seller_avg_price,
 ):
     """Predict + SHAP breakdown, run in the isolated worker subprocess."""
     return _ml_call("predict", _input_dict(
@@ -378,6 +382,7 @@ def compute_prediction(
         preferred_device, age, device_type, traffic_source, traffic_medium,
         is_logged_in, coupon_applied, discount_pct, session_duration,
         item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+        seller_avg_price,
     ))
 
 
@@ -387,6 +392,7 @@ def predict_all_models(
     preferred_device, age, device_type, traffic_source, traffic_medium,
     is_logged_in, coupon_applied, discount_pct, session_duration,
     item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+    seller_avg_price,
 ):
     """Run all comparison models on the same input (worker subprocess)."""
     return _ml_call("predict_all", _input_dict(
@@ -394,6 +400,7 @@ def predict_all_models(
         preferred_device, age, device_type, traffic_source, traffic_medium,
         is_logged_in, coupon_applied, discount_pct, session_duration,
         item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+        seller_avg_price,
     ))
 
 
@@ -735,6 +742,12 @@ primary_category = st.sidebar.selectbox(
      "sports_leisure", "toys", "furniture_decor", "telephony", "auto"],
 )
 
+st.sidebar.header("Seller / Product context")
+seller_avg_price = st.sidebar.slider(
+    "Seller avg item price (R$)", 10, 1000, 120, 5,
+    help="The seller's historical average item price — the model's single most important feature.",
+)
+
 # ---------------------------------------------------------------------------
 # View selector — lazy: only the active view runs its heavy computation
 # ---------------------------------------------------------------------------
@@ -752,6 +765,7 @@ if active in ("Estimate", "Compare", "Where you fit"):
         preferred_device, age, device_type, traffic_source, traffic_medium,
         is_logged_in, coupon_applied, discount_pct, session_duration,
         item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+        seller_avg_price,
     )
     y_brl = result["y_brl"]
     lower, upper = result["lower"], result["upper"]
@@ -935,6 +949,7 @@ elif active == "Compare":
         b_income, 3, b_tier, "male", "bachelor", b_device, 30,
         b_device, b_source, "organic", True, False, 0.0, 8.0,
         b_items, max(b_items, 3), b_views, 3, b_category,
+        seller_avg_price,
     )
 
     y_a, y_b = y_brl, result_b["y_brl"]
@@ -980,6 +995,7 @@ elif active == "Models":
         preferred_device, age, device_type, traffic_source, traffic_medium,
         is_logged_in, coupon_applied, discount_pct, session_duration,
         item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+        seller_avg_price,
     )
     live_cards = [
         ("Baseline (real only)", live.get("baseline"), False),
@@ -1155,6 +1171,7 @@ elif active == "Where you fit":
         preferred_device, age, device_type, traffic_source, traffic_medium,
         is_logged_in, coupon_applied, discount_pct, session_duration,
         item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+        seller_avg_price,
     )
 
     # Theme-aware plotly palette
