@@ -11,13 +11,24 @@ Usage (local):
 HF Spaces: auto-detected via sdk: streamlit in README frontmatter.
 """
 
+# Pin native thread pools BEFORE numpy/xgboost/lightgbm/shap load.
+# Prevents OpenMP thread-contention segfaults in Streamlit's script thread.
+import os
+for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+           "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+    os.environ.setdefault(_v, "1")
+
 import json
 import pickle
+import subprocess
+import sys
+import threading
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import shap
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 
 # ---------------------------------------------------------------------------
@@ -61,6 +72,97 @@ comparison_models, category_prices_data = load_comparison_models()
 CATEGORY_PRICES = category_prices_data.get("category_prices", {})
 GLOBAL_PRICE = category_prices_data.get("global_price", 73.0)
 
+
+class _MLClient:
+    """Talks to a standalone ML worker subprocess over pickled stdin/stdout.
+
+    The worker is a fresh `python ml_worker_server.py` process, so a native crash
+    in the ML libraries cannot take down the Streamlit server.
+    """
+
+    def __init__(self):
+        self.proc = None
+        self.lock = threading.Lock()
+
+    def _ensure(self):
+        if self.proc is None or self.proc.poll() is not None:
+            self.proc = subprocess.Popen(
+                [sys.executable, str(Path(__file__).resolve().parent / "ml_worker_server.py")],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            )
+
+    def call(self, fn_name, arg=None):
+        with self.lock:
+            last_err = None
+            for _ in range(2):
+                self._ensure()
+                try:
+                    pickle.dump({"fn": fn_name, "arg": arg}, self.proc.stdin)
+                    self.proc.stdin.flush()
+                    resp = pickle.load(self.proc.stdout)
+                    if resp.get("ok"):
+                        return resp["result"]
+                    raise RuntimeError(resp.get("error", "worker error"))
+                except (BrokenPipeError, EOFError, OSError) as e:
+                    last_err = e
+                    try:
+                        self.proc.kill()
+                    except Exception:
+                        pass
+                    self.proc = None
+            raise RuntimeError(f"ML worker unavailable: {last_err}")
+
+
+@st.cache_resource
+def _ml_client():
+    return _MLClient()
+
+
+def _ml_call(fn_name, arg=None):
+    """Call a function in the ML worker subprocess (auto-restarts on crash)."""
+    return _ml_client().call(fn_name, arg)
+
+
+def _input_dict(
+    monthly_income, household_size, loyalty_tier, gender, education,
+    preferred_device, age, device_type, traffic_source, traffic_medium,
+    is_logged_in, coupon_applied, discount_pct, session_duration,
+    item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+):
+    return dict(
+        monthly_income=monthly_income, household_size=household_size,
+        loyalty_tier=loyalty_tier, gender=gender, education=education,
+        preferred_device=preferred_device, age=age, device_type=device_type,
+        traffic_source=traffic_source, traffic_medium=traffic_medium,
+        is_logged_in=is_logged_in, coupon_applied=coupon_applied,
+        discount_pct=discount_pct, session_duration=session_duration,
+        item_count=item_count, total_cart_qty=total_cart_qty,
+        n_product_views=n_product_views, n_searches=n_searches,
+        primary_category=primary_category,
+    )
+
+
+@st.cache_data(show_spinner="Loading customer landscape…", max_entries=4)
+def _landscape_data():
+    """Static customer landscape (computed once in the worker subprocess)."""
+    return _ml_call("landscape")
+
+
+@st.cache_data(show_spinner="Locating you in the landscape…", max_entries=256)
+def _customer_position(
+    monthly_income, household_size, loyalty_tier, gender, education,
+    preferred_device, age, device_type, traffic_source, traffic_medium,
+    is_logged_in, coupon_applied, discount_pct, session_duration,
+    item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+):
+    """Project the current customer into the landscape (worker subprocess)."""
+    return _ml_call("project", _input_dict(
+        monthly_income, household_size, loyalty_tier, gender, education,
+        preferred_device, age, device_type, traffic_source, traffic_medium,
+        is_logged_in, coupon_applied, discount_pct, session_duration,
+        item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+    ))
+
 # Category median order values (from modeling dataset)
 CATEGORY_MEDIANS = {
     "electronics": 38, "computers": 1251, "housewares": 88,
@@ -98,14 +200,79 @@ ROI_DATA = {
 }
 
 
-@st.cache_resource
-def get_explainer():
-    return shap.TreeExplainer(model)
-
-
 # ---------------------------------------------------------------------------
 # Prediction (cached — acts as the debounce for live updates)
 # ---------------------------------------------------------------------------
+
+
+def build_feature_row(
+    monthly_income, household_size, loyalty_tier, gender, education,
+    preferred_device, age, device_type, traffic_source, traffic_medium,
+    is_logged_in, coupon_applied, discount_pct, session_duration,
+    item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+):
+    """Build the aligned 182-feature row for a customer profile."""
+    scaler = preprocessor["scaler"]
+    numerical_cols = preprocessor["numerical_cols"]
+    target_encoding = preprocessor.get("target_encoding", {})
+    target_global_mean = preprocessor.get("target_global_mean", 0.0)
+    onehot_cols = preprocessor.get("onehot_cols", [])
+
+    tier_map = {"bronze": 1, "silver": 2, "gold": 3, "platinum": 4}
+    row = {
+        "monthly_income": monthly_income, "household_size": household_size,
+        "loyalty_tier": loyalty_tier, "gender": gender,
+        "education_level": education, "preferred_device": preferred_device,
+        "age": age, "device_type": device_type,
+        "traffic_source": traffic_source, "traffic_medium": traffic_medium,
+        "is_logged_in": float(is_logged_in),
+        "coupon_applied": float(coupon_applied),
+        "discount_amount_pct": discount_pct,
+        "session_duration_min": session_duration,
+        "item_count": item_count, "total_cart_qty": total_cart_qty,
+        "n_product_views": n_product_views, "n_searches": n_searches,
+        "primary_category": primary_category,
+        "browser": "chrome", "operating_system": "android",
+        "landing_page": "/", "ip_country": "BR", "ip_region": "SP",
+        "marital_status": "single", "registration_channel": "organic",
+        "is_marketing_opt_in": 1.0, "payment_type": "credit_card",
+        "payment_installments": 1, "review_score": 4.0,
+        "n_events": n_product_views + n_searches + 3,
+        "n_add_to_cart": max(1, total_cart_qty // 2),
+        "avg_scroll": 40, "avg_page_duration": 30,
+        "purchase_hour": 14, "purchase_dow": 2,
+        "loyalty_numeric": tier_map.get(loyalty_tier, 1),
+        "log_income": np.log1p(monthly_income),
+        "customer_order_count": 1,
+        "cart_conversion": item_count / max(total_cart_qty, 1),
+        "engagement_rate": n_product_views / max(n_product_views + n_searches + 3, 1),
+        "search_intensity": n_searches / max(n_product_views + n_searches + 3, 1),
+        "items_per_minute": item_count / max(session_duration, 0.1),
+        "n_categories": 1, "n_payments": 1,
+    }
+    row["income_x_loyalty"] = monthly_income * row["loyalty_numeric"]
+    for col, te_map in target_encoding.items():
+        row[f"{col}_te"] = te_map.get(row.get(col, ""), target_global_mean)
+
+    df = pd.DataFrame([row])
+    oh_present = [c for c in onehot_cols if c in df.columns]
+    if oh_present:
+        df = pd.concat([df, pd.get_dummies(df[oh_present], dtype=np.float32)], axis=1)
+
+    num_frame = pd.DataFrame(0.0, index=df.index, columns=numerical_cols)
+    for c in numerical_cols:
+        if c in df.columns:
+            num_frame[c] = df[c]
+    scaled = pd.DataFrame(
+        scaler.transform(num_frame.fillna(0.0)), index=df.index, columns=numerical_cols,
+    )
+    for c in numerical_cols:
+        df[c] = scaled[c]
+
+    missing = {c: 0.0 for c in feature_cols if c not in df.columns}
+    if missing:
+        df = pd.concat([df, pd.DataFrame(missing, index=df.index)], axis=1)
+    return df[feature_cols]
 
 
 @st.cache_data(show_spinner="Estimating order value…", max_entries=512)
@@ -115,93 +282,13 @@ def compute_prediction(
     is_logged_in, coupon_applied, discount_pct, session_duration,
     item_count, total_cart_qty, n_product_views, n_searches, primary_category,
 ):
-    scaler = preprocessor["scaler"]
-    numerical_cols = preprocessor["numerical_cols"]
-    target_encoding = preprocessor.get("target_encoding", {})
-    target_global_mean = preprocessor.get("target_global_mean", 0.0)
-    onehot_cols = preprocessor.get("onehot_cols", [])
-
-    tier_map = {"bronze": 1, "silver": 2, "gold": 3, "platinum": 4}
-    row = {
-        "monthly_income": monthly_income, "household_size": household_size,
-        "loyalty_tier": loyalty_tier, "gender": gender,
-        "education_level": education, "preferred_device": preferred_device,
-        "age": age, "device_type": device_type,
-        "traffic_source": traffic_source, "traffic_medium": traffic_medium,
-        "is_logged_in": float(is_logged_in),
-        "coupon_applied": float(coupon_applied),
-        "discount_amount_pct": discount_pct,
-        "session_duration_min": session_duration,
-        "item_count": item_count, "total_cart_qty": total_cart_qty,
-        "n_product_views": n_product_views, "n_searches": n_searches,
-        "primary_category": primary_category,
-        "browser": "chrome", "operating_system": "android",
-        "landing_page": "/", "ip_country": "BR", "ip_region": "SP",
-        "marital_status": "single", "registration_channel": "organic",
-        "is_marketing_opt_in": 1.0, "payment_type": "credit_card",
-        "payment_installments": 1, "review_score": 4.0,
-        "n_events": n_product_views + n_searches + 3,
-        "n_add_to_cart": max(1, total_cart_qty // 2),
-        "avg_scroll": 40, "avg_page_duration": 30,
-        "purchase_hour": 14, "purchase_dow": 2,
-        "loyalty_numeric": tier_map.get(loyalty_tier, 1),
-        "log_income": np.log1p(monthly_income),
-        "customer_order_count": 1,
-        "cart_conversion": item_count / max(total_cart_qty, 1),
-        "engagement_rate": n_product_views / max(n_product_views + n_searches + 3, 1),
-        "search_intensity": n_searches / max(n_product_views + n_searches + 3, 1),
-        "items_per_minute": item_count / max(session_duration, 0.1),
-        "n_categories": 1, "n_payments": 1,
-    }
-    row["income_x_loyalty"] = monthly_income * row["loyalty_numeric"]
-    for col, te_map in target_encoding.items():
-        row[f"{col}_te"] = te_map.get(row.get(col, ""), target_global_mean)
-
-    df = pd.DataFrame([row])
-    oh_present = [c for c in onehot_cols if c in df.columns]
-    if oh_present:
-        df = pd.concat([df, pd.get_dummies(df[oh_present], dtype=np.float32)], axis=1)
-
-    num_frame = pd.DataFrame(0.0, index=df.index, columns=numerical_cols)
-    for c in numerical_cols:
-        if c in df.columns:
-            num_frame[c] = df[c]
-    scaled = pd.DataFrame(
-        scaler.transform(num_frame.fillna(0.0)), index=df.index, columns=numerical_cols,
-    )
-    for c in numerical_cols:
-        df[c] = scaled[c]
-
-    missing = {c: 0.0 for c in feature_cols if c not in df.columns}
-    if missing:
-        df = pd.concat([df, pd.DataFrame(missing, index=df.index)], axis=1)
-    X = df[feature_cols]
-
-    y_log = float(model.predict(X)[0])
-    y_brl = float(np.expm1(y_log))
-    residual_std = 0.35
-    lower = float(np.expm1(y_log - 1.28 * residual_std))
-    upper = float(np.expm1(y_log + 1.28 * residual_std))
-
-    explainer = get_explainer()
-    shap_values = explainer.shap_values(X)
-    base_log = float(explainer.expected_value)
-    avg_brl = float(np.expm1(base_log))
-    delta_pct = (y_brl - avg_brl) / avg_brl * 100 if avg_brl else None
-
-    ti = int(np.argmax(np.abs(shap_values[0])))
-    top_driver = X.columns[ti]
-    top_dir = "pushes value up" if shap_values[0][ti] > 0 else "pushes value down"
-
-    order = np.argsort(np.abs(shap_values[0]))[::-1]
-    factors = [(X.columns[i], float(shap_values[0][i]))
-               for i in order[:10] if abs(float(shap_values[0][i])) >= 1e-4]
-
-    return {
-        "y_brl": y_brl, "lower": lower, "upper": upper,
-        "avg_brl": avg_brl, "delta_pct": delta_pct,
-        "top_driver": top_driver, "top_dir": top_dir, "factors": factors,
-    }
+    """Predict + SHAP breakdown, run in the isolated worker subprocess."""
+    return _ml_call("predict", _input_dict(
+        monthly_income, household_size, loyalty_tier, gender, education,
+        preferred_device, age, device_type, traffic_source, traffic_medium,
+        is_logged_in, coupon_applied, discount_pct, session_duration,
+        item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+    ))
 
 
 @st.cache_data(show_spinner=False, max_entries=256)
@@ -211,110 +298,13 @@ def predict_all_models(
     is_logged_in, coupon_applied, discount_pct, session_duration,
     item_count, total_cart_qty, n_product_views, n_searches, primary_category,
 ):
-    """Run all comparison models on the same input and return predictions."""
-    # Build the full feature row (same as compute_prediction)
-    scaler = preprocessor["scaler"]
-    numerical_cols = preprocessor["numerical_cols"]
-    target_encoding = preprocessor.get("target_encoding", {})
-    target_global_mean = preprocessor.get("target_global_mean", 0.0)
-    onehot_cols = preprocessor.get("onehot_cols", [])
-
-    tier_map = {"bronze": 1, "silver": 2, "gold": 3, "platinum": 4}
-    row = {
-        "monthly_income": monthly_income, "household_size": household_size,
-        "loyalty_tier": loyalty_tier, "gender": gender,
-        "education_level": education, "preferred_device": preferred_device,
-        "age": age, "device_type": device_type,
-        "traffic_source": traffic_source, "traffic_medium": traffic_medium,
-        "is_logged_in": float(is_logged_in),
-        "coupon_applied": float(coupon_applied),
-        "discount_amount_pct": discount_pct,
-        "session_duration_min": session_duration,
-        "item_count": item_count, "total_cart_qty": total_cart_qty,
-        "n_product_views": n_product_views, "n_searches": n_searches,
-        "primary_category": primary_category,
-        "browser": "chrome", "operating_system": "android",
-        "landing_page": "/", "ip_country": "BR", "ip_region": "SP",
-        "marital_status": "single", "registration_channel": "organic",
-        "is_marketing_opt_in": 1.0, "payment_type": "credit_card",
-        "payment_installments": 1, "review_score": 4.0,
-        "n_events": n_product_views + n_searches + 3,
-        "n_add_to_cart": max(1, total_cart_qty // 2),
-        "avg_scroll": 40, "avg_page_duration": 30,
-        "purchase_hour": 14, "purchase_dow": 2,
-        "loyalty_numeric": tier_map.get(loyalty_tier, 1),
-        "log_income": np.log1p(monthly_income),
-        "customer_order_count": 1,
-        "cart_conversion": item_count / max(total_cart_qty, 1),
-        "engagement_rate": n_product_views / max(n_product_views + n_searches + 3, 1),
-        "search_intensity": n_searches / max(n_product_views + n_searches + 3, 1),
-        "items_per_minute": item_count / max(session_duration, 0.1),
-        "n_categories": 1, "n_payments": 1,
-    }
-    row["income_x_loyalty"] = monthly_income * row["loyalty_numeric"]
-    for col, te_map in target_encoding.items():
-        row[f"{col}_te"] = te_map.get(row.get(col, ""), target_global_mean)
-
-    df = pd.DataFrame([row])
-    oh_present = [c for c in onehot_cols if c in df.columns]
-    if oh_present:
-        df = pd.concat([df, pd.get_dummies(df[oh_present], dtype=np.float32)], axis=1)
-
-    num_frame = pd.DataFrame(0.0, index=df.index, columns=numerical_cols)
-    for c in numerical_cols:
-        if c in df.columns:
-            num_frame[c] = df[c]
-    scaled = pd.DataFrame(
-        scaler.transform(num_frame.fillna(0.0)), index=df.index, columns=numerical_cols,
-    )
-    for c in numerical_cols:
-        df[c] = scaled[c]
-
-    missing = {c: 0.0 for c in feature_cols if c not in df.columns}
-    if missing:
-        df = pd.concat([df, pd.DataFrame(missing, index=df.index)], axis=1)
-
-    results = {}
-
-    # Main XGBoost (deployed)
-    results["xgb_full"] = float(np.expm1(model.predict(df[feature_cols])[0]))
-
-    # Baseline (real Olist only)
-    if "baseline_real" in comparison_models:
-        bl = comparison_models["baseline_real"]
-        bl_cols = bl["feature_columns"]
-        bl_missing = {c: 0.0 for c in bl_cols if c not in df.columns}
-        bl_df = pd.concat([df, pd.DataFrame(bl_missing, index=df.index)], axis=1) if bl_missing else df
-        results["baseline"] = float(np.expm1(bl["model"].predict(bl_df[bl_cols])[0]))
-
-    # LightGBM (full)
-    if "lgbm" in comparison_models:
-        lg = comparison_models["lgbm"]
-        lg_cols = lg["feature_columns"]
-        lg_missing = {c: 0.0 for c in lg_cols if c not in df.columns}
-        lg_df = pd.concat([df, pd.DataFrame(lg_missing, index=df.index)], axis=1) if lg_missing else df
-        results["lgbm"] = float(np.expm1(lg["model"].predict(lg_df[lg_cols])[0]))
-
-    # Pricing models — approximate product pricing from category + item_count
-    cat_price = CATEGORY_PRICES.get(primary_category, GLOBAL_PRICE)
-    prod_sum = item_count * cat_price
-    pricing_feats = {
-        "prod_price_sum": prod_sum,
-        "prod_price_max": cat_price * 1.5,
-        "prod_price_mean": cat_price,
-        "prod_price_sum_log": np.log1p(prod_sum),
-    }
-    df_p = pd.concat([df, pd.DataFrame([pricing_feats])], axis=1)
-
-    for key, label in [("xgb_pricing", "xgb_pricing"), ("lgbm_pricing", "lgbm_pricing")]:
-        if key in comparison_models:
-            pm = comparison_models[key]
-            pm_cols = pm["feature_columns"]
-            pm_missing = {c: 0.0 for c in pm_cols if c not in df_p.columns}
-            pm_df = pd.concat([df_p, pd.DataFrame(pm_missing, index=df_p.index)], axis=1) if pm_missing else df_p
-            results[label] = float(np.expm1(pm["model"].predict(pm_df[pm_cols])[0]))
-
-    return results
+    """Run all comparison models on the same input (worker subprocess)."""
+    return _ml_call("predict_all", _input_dict(
+        monthly_income, household_size, loyalty_tier, gender, education,
+        preferred_device, age, device_type, traffic_source, traffic_medium,
+        is_logged_in, coupon_applied, discount_pct, session_duration,
+        item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+    ))
 
 
 # ---------------------------------------------------------------------------
@@ -364,6 +354,24 @@ MAIN_CSS = """
         background-size: 26px 26px;
     }
     .block-container { padding-top: clamp(.6rem, 2vw, 1.2rem); padding-bottom: 0; max-width: 1180px; }
+
+    /* Keep content fully visible during reruns (no full-screen dim/blur) */
+    [data-testid="stAppViewContainer"] > div,
+    .stApp [data-testid="stVerticalBlock"],
+    [data-testid="stMainBlockContainer"] { opacity: 1 !important; filter: none !important; }
+    [data-testid="stStatusWidget"] { display: none !important; }
+
+    /* Sidebar loading indicator */
+    .ov-status { display: flex; align-items: center; gap: .55rem;
+        font: 600 .66rem 'IBM Plex Mono', monospace; text-transform: uppercase;
+        letter-spacing: .14em; color: var(--sb-label); padding: .45rem .7rem;
+        border: 1px solid var(--sb-widget-border); border-radius: 6px;
+        background: var(--sb-widget-bg); margin-bottom: .9rem; }
+    .ov-status .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px;
+        background: var(--sb-thumb); animation: ov-pulse 1s ease-in-out infinite; }
+    .ov-status.ready .dot { animation: none; background: var(--delta-pos); }
+    .ov-status.ready { color: var(--delta-pos); }
+    @keyframes ov-pulse { 0%,100% { opacity: 1; transform: scale(1);} 50% { opacity: .35; transform: scale(.65);} }
 
     /* Sidebar */
     [data-testid="stSidebar"] { background: var(--sb-bg); }
@@ -587,16 +595,17 @@ MAIN_CSS = """
 st.set_page_config(page_title="Order Value Predictor", page_icon="🛒", layout="wide")
 
 dark = st.sidebar.toggle("Dark mode", value=True, help="Ink + green theme")
+_status_slot = st.sidebar.empty()
+_status_slot.markdown(
+    '<div class="ov-status"><span class="dot"></span>Computing…</div>',
+    unsafe_allow_html=True,
+)
 st.markdown(
     f"<style>:root {{ {DARK_VARS if dark else LIGHT_VARS} }}</style>",
     unsafe_allow_html=True,
 )
 st.markdown(f"<style>{MAIN_CSS}</style>", unsafe_allow_html=True)
 
-st.markdown(
-    '<div class="ov-overline">Revenue analytics · Brazilian e-commerce</div>',
-    unsafe_allow_html=True,
-)
 st.title("Order Value Predictor")
 st.caption(
     f"{artifact['model_name']} · R² {artifact['metrics']['R2_log']:.2f} on log-target · "
@@ -637,37 +646,34 @@ primary_category = st.sidebar.selectbox(
 )
 
 # ---------------------------------------------------------------------------
-# Compute prediction (live, cached)
+# View selector — lazy: only the active view runs its heavy computation
 # ---------------------------------------------------------------------------
 
-result = compute_prediction(
-    monthly_income, household_size, loyalty_tier, gender, education,
-    preferred_device, age, device_type, traffic_source, traffic_medium,
-    is_logged_in, coupon_applied, discount_pct, session_duration,
-    item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+active = st.segmented_control(
+    "View", ["Estimate", "Compare", "Models", "Where you fit"],
+    default="Estimate", label_visibility="collapsed",
 )
 
-y_brl = result["y_brl"]
-lower, upper = result["lower"], result["upper"]
-avg_brl = result["avg_brl"]
-delta_pct = result["delta_pct"]
-
-# Category context
-cat_median = CATEGORY_MEDIANS.get(primary_category, avg_brl)
-cat_ratio = y_brl / cat_median if cat_median else 1.0
-
-# ---------------------------------------------------------------------------
-# Tabs
-# ---------------------------------------------------------------------------
-
-tab_estimate, tab_compare, tab_models, tab_about = st.tabs(
-    ["Estimate", "Compare", "Models", "About the model"]
-)
+# compute_prediction (SHAP + XGBoost) is shared by Estimate, Compare, Where you fit.
+# The Models view uses its own multi-model routine instead, so we skip it there.
+if active in ("Estimate", "Compare", "Where you fit"):
+    result = compute_prediction(
+        monthly_income, household_size, loyalty_tier, gender, education,
+        preferred_device, age, device_type, traffic_source, traffic_medium,
+        is_logged_in, coupon_applied, discount_pct, session_duration,
+        item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+    )
+    y_brl = result["y_brl"]
+    lower, upper = result["lower"], result["upper"]
+    avg_brl = result["avg_brl"]
+    delta_pct = result["delta_pct"]
+    cat_median = CATEGORY_MEDIANS.get(primary_category, avg_brl)
+    cat_ratio = y_brl / cat_median if cat_median else 1.0
 
 # ═══════════════════════════════════════════════════════════════
 # TAB 1: ESTIMATE
 # ═══════════════════════════════════════════════════════════════
-with tab_estimate:
+if active == "Estimate":
     delta_cls = "pos" if (delta_pct or 0) >= 0 else "neg"
     delta_txt = f"{delta_pct:+.0f}%" if delta_pct is not None else "—"
     avg_txt = f"avg R$ {avg_brl:,.0f}" if avg_brl else "&nbsp;"
@@ -705,71 +711,72 @@ with tab_estimate:
         unsafe_allow_html=True,
     )
 
-    # SHAP breakdown
-    st.markdown('<div class="ov-section">Contribution breakdown · SHAP</div>', unsafe_allow_html=True)
-    factors = result["factors"]
-    max_abs = max((abs(sv) for _, sv in factors), default=1.0) or 1.0
-    bars_html = []
-    for name, sv in factors:
-        half = abs(sv) / max_abs * 50
-        cls = "pos" if sv > 0 else "neg"
-        style = (f"left:50%;width:{half:.1f}%" if sv > 0
-                 else f"left:{50 - half:.1f}%;width:{half:.1f}%")
-        bars_html.append(
-            f'<div class="wf-row"><div class="wf-name">{name}</div>'
-            f'<div class="wf-track"><div class="wf-fill {cls}" style="{style}"></div></div>'
-            f'<div class="wf-val {cls}">{sv:+.3f}</div></div>'
+    # Two-column layout: SHAP breakdown (left) + Recommendations & ROI (right)
+    shap_col, recs_col = st.columns([1.35, 1])
+
+    with shap_col:
+        st.markdown('<div class="ov-section">Contribution breakdown · SHAP</div>', unsafe_allow_html=True)
+        factors = result["factors"]
+        max_abs = max((abs(sv) for _, sv in factors), default=1.0) or 1.0
+        bars_html = []
+        for name, sv in factors:
+            half = abs(sv) / max_abs * 50
+            cls = "pos" if sv > 0 else "neg"
+            style = (f"left:50%;width:{half:.1f}%" if sv > 0
+                     else f"left:{50 - half:.1f}%;width:{half:.1f}%")
+            bars_html.append(
+                f'<div class="wf-row"><div class="wf-name">{name}</div>'
+                f'<div class="wf-track"><div class="wf-fill {cls}" style="{style}"></div></div>'
+                f'<div class="wf-val {cls}">{sv:+.3f}</div></div>'
+            )
+        st.markdown(f'<div class="wf">{"".join(bars_html)}</div>', unsafe_allow_html=True)
+        st.caption(
+            "Additive SHAP decomposition in log(1+R$) — bars right raise the estimate, "
+            "left lower it, vs the average order."
         )
-    st.markdown(f'<div class="wf">{"".join(bars_html)}</div>', unsafe_allow_html=True)
-    st.caption(
-        "Additive SHAP decomposition in log(1+R$) space — bars to the right raise the "
-        "estimate, bars to the left lower it, relative to the average order."
-    )
 
-    # Recommendations with ROI
-    st.markdown('<div class="ov-section">Recommended actions & ROI</div>', unsafe_allow_html=True)
-    adoption = st.slider(
-        "Assumed adoption rate", 1, 20, 5, 1,
-        help="What % of eligible orders would this recommendation reach?",
-    )
+    with recs_col:
+        st.markdown('<div class="ov-section">Recommended actions & ROI</div>', unsafe_allow_html=True)
+        adoption = st.slider(
+            "Assumed adoption rate", 1, 20, 5, 1,
+            help="What % of eligible orders would this recommendation reach?",
+        )
 
-    recs = []
-    if loyalty_tier in ("bronze", "silver"):
-        r = ROI_DATA["loyalty_upgrade"]
-        impact = N_ORDERS * (adoption / 100) * r["per_order"]
-        recs.append(("LOYALTY", "pos",
-                     f"Upgrade incentive: push {loyalty_tier} → next tier.",
-                     r["evidence"], f"+R$ {impact:,.0f}"))
-    elif loyalty_tier in ("gold", "platinum"):
-        recs.append(("LOYALTY", "pos", "Priority support + exclusive offers.",
-                     "2.5× bronze→platinum (R$82→R$202)", ""))
-    if traffic_source == "google":
-        r = ROI_DATA["email_channel"]
-        impact = N_ORDERS * (adoption / 100) * r["per_order"]
-        recs.append(("CHANNEL", "pos", "Shift budget toward email (higher intent).",
-                     r["evidence"], f"+R$ {impact:,.0f}"))
-    if device_type == "mobile" and primary_category in ("computers", "electronics"):
-        r = ROI_DATA["desktop_opt"]
-        impact = N_ORDERS * (adoption / 100) * r["per_order"]
-        recs.append(("DESKTOP", "neu", "Desktop nudge for comparison-heavy categories.",
-                     r["evidence"], f"+R$ {impact:,.0f}"))
-    if item_count <= 2 and n_product_views < 5:
-        r = ROI_DATA["cart_upsell"]
-        impact = N_ORDERS * (adoption / 100) * r["per_order"]
-        recs.append(("UPSELL", "neg", "'Customers also purchased' — low-engagement session.",
-                     r["evidence"], f"+R$ {impact:,.0f}"))
-    if monthly_income > 5000 and loyalty_tier in ("gold", "platinum"):
-        recs.append(("PERSONALIZE", "pos", "Premium recommendations for this segment.",
-                     "#1 feature (14%): income × loyalty", ""))
-    if coupon_applied:
-        recs.append(("COUPON", "neu", f"{discount_pct:.0f}% discount factored in.", "", ""))
-    if y_brl > 200:
-        recs.append(("HIGH VALUE", "pos", "Premium shipping / bundle discount.", "", ""))
-    elif y_brl < 50:
-        recs.append(("LOW VALUE", "neg", "Cart upsell / free-shipping nudge.", "", ""))
+        recs = []
+        if loyalty_tier in ("bronze", "silver"):
+            r = ROI_DATA["loyalty_upgrade"]
+            impact = N_ORDERS * (adoption / 100) * r["per_order"]
+            recs.append(("LOYALTY", "pos",
+                         f"Upgrade incentive: push {loyalty_tier} → next tier.",
+                         r["evidence"], f"+R$ {impact:,.0f}"))
+        elif loyalty_tier in ("gold", "platinum"):
+            recs.append(("LOYALTY", "pos", "Priority support + exclusive offers.",
+                         "2.5× bronze→platinum (R$82→R$202)", ""))
+        if traffic_source == "google":
+            r = ROI_DATA["email_channel"]
+            impact = N_ORDERS * (adoption / 100) * r["per_order"]
+            recs.append(("CHANNEL", "pos", "Shift budget toward email (higher intent).",
+                         r["evidence"], f"+R$ {impact:,.0f}"))
+        if device_type == "mobile" and primary_category in ("computers", "electronics"):
+            r = ROI_DATA["desktop_opt"]
+            impact = N_ORDERS * (adoption / 100) * r["per_order"]
+            recs.append(("DESKTOP", "neu", "Desktop nudge for comparison-heavy categories.",
+                         r["evidence"], f"+R$ {impact:,.0f}"))
+        if item_count <= 2 and n_product_views < 5:
+            r = ROI_DATA["cart_upsell"]
+            impact = N_ORDERS * (adoption / 100) * r["per_order"]
+            recs.append(("UPSELL", "neg", "'Customers also purchased' — low-engagement session.",
+                         r["evidence"], f"+R$ {impact:,.0f}"))
+        if monthly_income > 5000 and loyalty_tier in ("gold", "platinum"):
+            recs.append(("PERSONALIZE", "pos", "Premium recommendations for this segment.",
+                         "#1 feature (14%): income × loyalty", ""))
+        if coupon_applied:
+            recs.append(("COUPON", "neu", f"{discount_pct:.0f}% discount factored in.", "", ""))
+        if y_brl > 200:
+            recs.append(("HIGH VALUE", "pos", "Premium shipping / bundle discount.", "", ""))
+        elif y_brl < 50:
+            recs.append(("LOW VALUE", "neg", "Cart upsell / free-shipping nudge.", "", ""))
 
-    rec_col, roi_col = st.columns([1.2, 1])
-    with rec_col:
         if recs:
             rec_html = ""
             for tag, tone, text, evidence, roi in recs:
@@ -783,7 +790,6 @@ with tab_estimate:
         else:
             st.caption("No specific recommendations triggered for this profile.")
 
-    with roi_col:
         roi_items = [(r["label"], N_ORDERS * (adoption / 100) * r["per_order"])
                      for r in ROI_DATA.values()]
         roi_items.sort(key=lambda x: x[1], reverse=True)
@@ -805,29 +811,26 @@ with tab_estimate:
             f'{roi_html}</div>',
             unsafe_allow_html=True,
         )
-    st.caption(
-        "Per-cohort estimates (97,584 orders). Correlational upper bounds — confirm with A/B testing."
-    )
+        st.caption(
+            "Per-cohort estimates (97,584 orders). Correlational upper bounds — confirm with A/B testing."
+        )
 
 # ═══════════════════════════════════════════════════════════════
 # TAB 2: COMPARE
 # ═══════════════════════════════════════════════════════════════
-with tab_compare:
+elif active == "Compare":
     st.markdown('<div class="ov-section">Scenario comparison</div>', unsafe_allow_html=True)
-    st.caption(
-        "Scenario A uses your sidebar inputs. Adjust Scenario B to see how the prediction changes. "
-        "The report's headline example: bronze/mobile/1-item → R$83 vs platinum/desktop/5-item → R$520 (6.3×)."
-    )
 
-    col_a, col_b = st.columns(2)
-    with col_b:
-        st.markdown("**Scenario B**")
-        b_income = st.slider("Monthly Income (BRL)", 500, 50000, 15000, 500, key="b_inc")
+    # Scenario B inputs in a compact 2-col grid
+    b1, b2, b3 = st.columns(3)
+    with b1:
         b_tier = st.selectbox("Loyalty Tier", ["bronze", "silver", "gold", "platinum"],
                               index=3, key="b_tier")
         b_device = st.selectbox("Device", ["mobile", "desktop", "tablet"], index=1, key="b_dev")
+    with b2:
         b_items = st.slider("Items in Cart", 1, 20, 5, key="b_items")
         b_views = st.slider("Product Views", 0, 50, 15, key="b_views")
+    with b3:
         b_source = st.selectbox("Traffic Source",
                                 ["google", "direct", "facebook", "instagram", "email"],
                                 index=4, key="b_src")
@@ -836,6 +839,7 @@ with tab_compare:
             ["electronics", "computers", "housewares", "health_beauty", "watches_gifts",
              "sports_leisure", "toys", "furniture_decor", "telephony", "auto"],
             index=1, key="b_cat")
+    b_income = 15000  # fixed for B to keep it compact
 
     result_b = compute_prediction(
         b_income, 3, b_tier, "male", "bachelor", b_device, 30,
@@ -862,7 +866,7 @@ with tab_compare:
             <div class="cmp-sub">{b_tier} · {b_device} · {b_items} item(s) · {b_category}</div>
           </div>
         </div>
-        <div style="text-align:center;margin-top:.8rem">
+        <div style="text-align:center;margin-top:.6rem">
           <span class="cmp-delta {diff_cls}">
             {'+' if diff >= 0 else ''}R$ {diff:,.0f} · {ratio:.1f}× {'higher' if diff >= 0 else 'lower'}
           </span>
@@ -870,12 +874,56 @@ with tab_compare:
         """,
         unsafe_allow_html=True,
     )
+    st.caption(
+        "Scenario A uses your sidebar inputs. Scenario B income is fixed at R$15,000. "
+        "Report headline: bronze/mobile/1-item → R$83 vs platinum/desktop/5-item → R$520 (6.3×)."
+    )
 
 # ═══════════════════════════════════════════════════════════════
 # TAB 3: MODELS
 # ═══════════════════════════════════════════════════════════════
-with tab_models:
-    st.markdown('<div class="ov-section">Model comparison</div>', unsafe_allow_html=True)
+elif active == "Models":
+    # Live predictions from all models (first — responds to your inputs)
+    st.markdown('<div class="ov-section">Live predictions · your inputs</div>', unsafe_allow_html=True)
+    live = predict_all_models(
+        monthly_income, household_size, loyalty_tier, gender, education,
+        preferred_device, age, device_type, traffic_source, traffic_medium,
+        is_logged_in, coupon_applied, discount_pct, session_duration,
+        item_count, total_cart_qty, n_product_views, n_searches, primary_category,
+    )
+    live_cards = [
+        ("Baseline (real only)", live.get("baseline"), False),
+        ("XGBoost (deployed)", live.get("xgb_full"), True),
+        ("LightGBM", live.get("lgbm"), False),
+        ("XGB + Pricing", live.get("xgb_pricing"), False),
+        ("LGBM + Pricing", live.get("lgbm_pricing"), False),
+    ]
+    cards_html = '<div class="mdl-live">'
+    for label, val, is_main in live_cards:
+        if val is None:
+            continue
+        val_cls = "mdl-live-val accent" if is_main else "mdl-live-val"
+        cards_html += (
+            f'<div class="mdl-live-card"><div class="mdl-live-name">{label}</div>'
+            f'<div class="{val_cls}">R$ {val:,.0f}</div></div>'
+        )
+    cards_html += "</div>"
+    st.markdown(cards_html, unsafe_allow_html=True)
+
+    # Delta from baseline
+    if live.get("baseline") and live.get("xgb_full"):
+        delta = live["xgb_full"] - live["baseline"]
+        delta_pct = delta / live["baseline"] * 100 if live["baseline"] else 0
+        st.markdown(
+            f'<div style="text-align:center;margin-top:.6rem">'
+            f'<span class="cmp-delta {"pos" if delta >= 0 else "neg"}">'
+            f'{"+" if delta >= 0 else ""}R$ {delta:,.0f} vs baseline ({delta_pct:+.0f}%)'
+            f'</span></div>',
+            unsafe_allow_html=True,
+        )
+
+    # Model comparison (test-set metrics)
+    st.markdown('<div class="ov-section">Model comparison · held-out test set</div>', unsafe_allow_html=True)
     st.caption(
         "All models trained on the same time-based split (train < Apr 2018, test ≥ Apr 2018). "
         "The baseline uses only real Olist features (89); the full models add synthetic "
@@ -961,83 +1009,195 @@ with tab_models:
                 "over a real-data-only baseline."
             )
 
-    # Live predictions from all models
-    st.markdown('<div class="ov-section">Live predictions · your inputs</div>', unsafe_allow_html=True)
-    live = predict_all_models(
+# ═══════════════════════════════════════════════════════════════
+# TAB 4: WHERE YOU FIT
+# ═══════════════════════════════════════════════════════════════
+elif active == "Where you fit":
+    # Heavy work (parquet load + PCA + K-means) runs in an isolated subprocess,
+    # so a native crash there cannot take down the Streamlit server.
+    land = _landscape_data()
+    cust = _customer_position(
         monthly_income, household_size, loyalty_tier, gender, education,
         preferred_device, age, device_type, traffic_source, traffic_medium,
         is_logged_in, coupon_applied, discount_pct, session_duration,
         item_count, total_cart_qty, n_product_views, n_searches, primary_category,
     )
-    live_cards = [
-        ("Baseline (real only)", live.get("baseline"), False),
-        ("XGBoost (deployed)", live.get("xgb_full"), True),
-        ("LightGBM", live.get("lgbm"), False),
-        ("XGB + Pricing", live.get("xgb_pricing"), False),
-        ("LGBM + Pricing", live.get("lgbm_pricing"), False),
-    ]
-    cards_html = '<div class="mdl-live">'
-    for label, val, is_main in live_cards:
-        if val is None:
-            continue
-        val_cls = "mdl-live-val accent" if is_main else "mdl-live-val"
-        cards_html += (
-            f'<div class="mdl-live-card"><div class="mdl-live-name">{label}</div>'
-            f'<div class="{val_cls}">R$ {val:,.0f}</div></div>'
-        )
-    cards_html += "</div>"
-    st.markdown(cards_html, unsafe_allow_html=True)
 
-    # Delta from baseline
-    if live.get("baseline") and live.get("xgb_full"):
-        delta = live["xgb_full"] - live["baseline"]
-        delta_pct = delta / live["baseline"] * 100 if live["baseline"] else 0
+    # Theme-aware plotly palette
+    if dark:
+        paper, plot_bg, font_c, grid_c = "#0C100D", "#141B16", "#E4ECE6", "#24302A"
+        accent = "#4ADE80"
+        you_color = "#FFB000"          # gold — distinct from every cluster hue
+    else:
+        paper, plot_bg, font_c, grid_c = "#FBFAF7", "#FFFFFF", "#201D19", "#E2DCCF"
+        accent = "#C8102E"
+        you_color = "#E8590C"          # vivid orange
+    # Cool/neutral cluster hues so the warm "you" color always stands apart
+    cluster_colors = ["#4C78A8", "#54A24B", "#B47CC7", "#4FC1C9", "#9D9D9D"]
+
+    def _rgba(hex_color, alpha):
+        h = hex_color.lstrip("#")
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        return f"rgba({r},{g},{b},{alpha})"
+
+    base_layout = dict(
+        paper_bgcolor=paper, plot_bgcolor=plot_bg,
+        font=dict(family="IBM Plex Sans, sans-serif", color=font_c, size=11),
+        margin=dict(l=10, r=10, t=40, b=10),
+    )
+
+    # Customer projection (computed in the worker subprocess)
+    cust_coord = np.array(cust["coord"])
+    cust_cluster = cust["cluster"]
+
+    coords = land["coords"]
+    labels = land["labels"]
+    values = land["values"]
+    raw = land["raw"]
+    raw_cols = land["raw_cols"]
+    cust_raw = np.array([monthly_income, session_duration, total_cart_qty,
+                         n_product_views, item_count, n_searches], dtype=float)
+
+    c_mask = labels == cust_cluster
+    cluster_avg = float(values[c_mask].mean())
+    cluster_pct = float(c_mask.mean() * 100)
+    overall_avg = float(values.mean())
+
+    st.markdown('<div class="ov-section">Customer landscape · where you fit</div>', unsafe_allow_html=True)
+
+    # Row 1: PCA scatter (left) + cluster summary (right)
+    sc_col, info_col = st.columns([1.5, 1])
+    with sc_col:
+        ve = land["var_explained"]
+        fig = go.Figure()
+        for c in range(5):
+            m = labels == c
+            fig.add_trace(go.Scattergl(
+                x=coords[m, 0], y=coords[m, 1], mode="markers",
+                marker=dict(size=5, color=cluster_colors[c], opacity=0.5),
+                name=f"Cluster {c + 1}",
+                customdata=values[m],
+                hovertemplate="Order R$%{customdata:,.0f}<extra>Cluster " + str(c + 1) + "</extra>",
+            ))
+        fig.add_trace(go.Scatter(
+            x=[cust_coord[0]], y=[cust_coord[1]], mode="markers+text",
+            marker=dict(size=18, color=you_color, symbol="star",
+                        line=dict(width=2, color="white")),
+            text=["  You"], textposition="middle right",
+            textfont=dict(color=you_color, size=13),
+            name="This customer",
+            customdata=[y_brl],
+            hovertemplate="You · predicted R$%{customdata:,.0f}<extra></extra>",
+        ))
+        fig.update_layout(
+            **base_layout, height=420,
+            xaxis=dict(title=f"PC1 ({ve[0]*100:.0f}% var)", gridcolor=grid_c, zerolinecolor=grid_c),
+            yaxis=dict(title=f"PC2 ({ve[1]*100:.0f}% var)", gridcolor=grid_c, zerolinecolor=grid_c),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+        )
+        st.plotly_chart(fig, use_container_width=True)
+
+    with info_col:
+        delta_vs_cluster = y_brl - cluster_avg
+        dvc_cls = "pos" if delta_vs_cluster >= 0 else "neg"
         st.markdown(
-            f'<div style="text-align:center;margin-top:.6rem">'
-            f'<span class="cmp-delta {"pos" if delta >= 0 else "neg"}">'
-            f'{"+" if delta >= 0 else ""}R$ {delta:,.0f} vs baseline ({delta_pct:+.0f}%)'
-            f'</span></div>',
+            f"""
+            <div class="mc" style="margin-top:.2rem">
+              <div class="mc-title">Your cluster · #{cust_cluster + 1}</div>
+              <div class="mc-grid" style="grid-template-columns:1fr 1fr">
+                <div class="mc-item"><div class="mc-num">{cluster_pct:.0f}%</div>
+                  <div class="mc-label">of customers</div></div>
+                <div class="mc-item"><div class="mc-num">R$ {cluster_avg:,.0f}</div>
+                  <div class="mc-label">cluster avg order</div></div>
+                <div class="mc-item"><div class="mc-num">R$ {overall_avg:,.0f}</div>
+                  <div class="mc-label">overall avg order</div></div>
+                <div class="mc-item"><div class="mc-num" style="color:var(--{dvc_cls})">
+                  {'+' if delta_vs_cluster >= 0 else ''}R$ {delta_vs_cluster:,.0f}</div>
+                  <div class="mc-label">you vs cluster avg</div></div>
+              </div>
+            </div>
+            """,
             unsafe_allow_html=True,
         )
+        # Percentile chips
+        chips = ""
+        chip_labels = ["Income", "Session", "Cart adds", "Views", "Items", "Searches"]
+        for i, lab in enumerate(chip_labels):
+            pct = float((raw[:, i] < cust_raw[i]).mean() * 100)
+            chips += (
+                f'<div style="display:flex;justify-content:space-between;'
+                f'padding:.3rem .1rem;border-bottom:1px solid var(--line);'
+                f'font:500 .74rem \'IBM Plex Mono\',monospace">'
+                f'<span style="color:var(--muted)">{lab}</span>'
+                f'<span style="color:var(--text)">{pct:.0f}th pct</span></div>'
+            )
+        st.markdown(
+            f'<div style="margin-top:.7rem">{chips}</div>',
+            unsafe_allow_html=True,
+        )
+        st.caption("Percentile of this profile within the 6,000-customer sample.")
 
-# ═══════════════════════════════════════════════════════════════
-# TAB 4: ABOUT THE MODEL
-# ═══════════════════════════════════════════════════════════════
-with tab_about:
-    st.markdown('<div class="ov-section">Model card</div>', unsafe_allow_html=True)
-    st.markdown(
-        f"""
-        <div class="mc">
-          <div class="mc-title">{artifact['model_name']} · L1 loss · {len(feature_cols)} features</div>
-          <div class="mc-grid">
-            <div class="mc-item"><div class="mc-num">0.79</div><div class="mc-label">R² (variance explained)</div></div>
-            <div class="mc-item"><div class="mc-num">R$ 48</div><div class="mc-label">MAE (avg error)</div></div>
-            <div class="mc-item"><div class="mc-num">29%</div><div class="mc-label">WAPE (weighted % error)</div></div>
-            <div class="mc-item"><div class="mc-num">22%</div><div class="mc-label">MedAPE (typical % error)</div></div>
-            <div class="mc-item"><div class="mc-num">65,124</div><div class="mc-label">Training orders</div></div>
-            <div class="mc-item"><div class="mc-num">32,460</div><div class="mc-label">Test orders (held-out)</div></div>
-          </div>
-          <div class="mc-note">
-            <strong>Split:</strong> time-based — trained on orders before Apr 2018, tested on orders after.
-            No temporal leakage.<br><br>
-            <strong>Key finding:</strong> 13 of the top 20 most important features are synthetic behavioural
-            features (session duration, cart additions, traffic source, loyalty tier). The single most
-            important feature is <code>income × loyalty</code> (14% importance).<br><br>
-            <strong>What it can't do:</strong> behavioural data is synthetic (value-conditioned), not observed
-            from real clickstream. The model under-predicts very high-value orders (top quartile accounts for
-            ~64% of total error). Product-level pricing is absent — within a single category, order values
-            span 5–9×.<br><br>
-            <strong>Confidence interval:</strong> 80% CI shown in the estimate, derived from residual
-            std = 0.35 in log-space. Half of all test predictions land within 22% of the true value.
-          </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
+    # Row 2: feature distributions with your position marked
+    st.markdown('<div class="ov-section">Where you sit · feature distributions</div>', unsafe_allow_html=True)
+    titles = ["Monthly income (R$)", "Session duration (min)", "Cart additions",
+              "Product views", "Items in cart", "Searches"]
+    fig2 = make_subplots(rows=2, cols=3, subplot_titles=titles,
+                         horizontal_spacing=0.08, vertical_spacing=0.18)
+    for i in range(6):
+        r, c = i // 3 + 1, i % 3 + 1
+        fig2.add_trace(go.Histogram(
+            x=raw[:, i], nbinsx=28, marker_color=cluster_colors[cust_cluster],
+            opacity=0.55, showlegend=False,
+            hovertemplate="%{x}<br>%{y} customers<extra></extra>",
+        ), row=r, col=c)
+        fig2.add_vline(x=cust_raw[i], line_color=you_color, line_width=3.5,
+                       line_dash="dash", row=r, col=c)
+    fig2.update_layout(**base_layout, height=400)
+    fig2.update_xaxes(gridcolor=grid_c, zerolinecolor=grid_c)
+    fig2.update_yaxes(gridcolor=grid_c, zerolinecolor=grid_c, showgrid=False)
+    st.plotly_chart(fig2, use_container_width=True)
+    st.caption("Dashed line = your input. Bars = the customer sample (colored by your cluster).")
+
+    # Row 3: radar — you vs your cluster centroid
+    st.markdown('<div class="ov-section">Profile shape · you vs cluster average</div>', unsafe_allow_html=True)
+    rng_min = raw.min(0)
+    rng_max = raw.max(0)
+    denom = (rng_max - rng_min) + 1e-9
+    norm = (raw - rng_min) / denom
+    centroid = norm[c_mask].mean(0)
+    you = np.clip((cust_raw - rng_min) / denom, 0, 1)
+    theta = chip_labels + [chip_labels[0]]
+    fig3 = go.Figure()
+    fig3.add_trace(go.Scatterpolar(
+        r=np.append(centroid, centroid[0]), theta=theta, fill="toself",
+        name="Cluster avg", line=dict(color=cluster_colors[cust_cluster], width=2.5),
+        fillcolor=_rgba(cluster_colors[cust_cluster], 0.25),
+    ))
+    fig3.add_trace(go.Scatterpolar(
+        r=np.append(you, you[0]), theta=theta, fill="toself",
+        name="You", line=dict(color=you_color, width=3),
+        fillcolor=_rgba(you_color, 0.25),
+    ))
+    fig3.update_layout(
+        **base_layout, height=400,
+        polar=dict(bgcolor=plot_bg, radialaxis=dict(visible=True, range=[0, 1],
+                   gridcolor=grid_c, tickfont=dict(color=font_c)),
+                   angularaxis=dict(gridcolor=grid_c, tickfont=dict(color=font_c))),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+    )
+    st.plotly_chart(fig3, use_container_width=True)
+    st.caption(
+        "Each axis is a feature scaled 0–1 across the sample. The closer your shape "
+        "matches the cluster average, the more 'typical' you are of that segment."
     )
 
 # ---------------------------------------------------------------------------
 # Footer
 # ---------------------------------------------------------------------------
+_status_slot.markdown(
+    '<div class="ov-status ready"><span class="dot"></span>Live</div>',
+    unsafe_allow_html=True,
+)
 st.markdown(
     '<div class="ov-footer">Predicting Customer Order Value · Business Analytics · Group 13</div>',
     unsafe_allow_html=True,
