@@ -184,6 +184,47 @@ def _load_evidently_html(name):
     return p.read_text(encoding="utf-8") if p.exists() else None
 
 
+@st.cache_data(show_spinner=False, max_entries=2)
+def _sim_monitoring():
+    """Simulated monitoring time-series for visual effect only (no live traffic yet).
+
+    Seeded so the series is stable across reruns but looks like a real feed.
+    """
+    rng = np.random.default_rng(20260725)
+    n = 30
+    dates = pd.date_range(end=pd.Timestamp.today().normalize(), periods=n, freq="D")
+
+    # Rolling WAPE fluctuating around the 29% test value, kept under the 35% trigger
+    wape = 29.0 + np.cumsum(rng.normal(0, 0.5, n)) * 0.22 + rng.normal(0, 0.6, n)
+    wape = np.clip(wape, 26.5, 33.5)
+    mae = 48.0 * (wape / 29.0) + rng.normal(0, 1.4, n)
+
+    # Daily prediction volume with weekly seasonality (lower on weekends)
+    wd = np.array([d.weekday() for d in dates])
+    seasonal = np.where(wd < 5, 1.0, 0.72)
+    volume = (4200 * seasonal + rng.normal(0, 350, n)).clip(1800, 7000).astype(int)
+
+    # PSI over time for a few features; n_product_views drifts upward (the alert)
+    psi_defs = [("n_product_views", 5.5, True), ("seller_item_count", 0.10, False),
+                ("traffic_source_email", 0.006, False), ("is_logged_in", 0.005, False)]
+    psi_series = {}
+    for fname, base, drifting in psi_defs:
+        if drifting:
+            s = base * (0.25 + np.linspace(0, 1, n)) + rng.normal(0, 0.15, n)
+        else:
+            s = base + rng.normal(0, base * 0.3 + 0.002, n)
+        psi_series[fname] = np.clip(s, 0, None)
+
+    latency = np.clip(42 + rng.normal(0, 4, n), 25, 80)
+
+    return {
+        "dates": [d.strftime("%b %d") for d in dates],
+        "wape": wape.tolist(), "mae": mae.tolist(),
+        "volume": volume.tolist(), "psi_series": psi_series,
+        "latency": latency.tolist(),
+    }
+
+
 # ---------------------------------------------------------------------------
 # Interpretability loaders (global importance + partial dependence) — computed
 # in the worker, cached per input so the UI stays snappy.
@@ -1335,6 +1376,84 @@ elif active == "Monitoring":
     m3.metric("Max PSI", f"{max_psi:.2f}")
     m4.metric("WAPE threshold", f"{wape_thr:.0f}%")
 
+    # ---- Simulated live feed (visual effect only) ----
+    sim = _sim_monitoring()
+    dates = sim["dates"]
+    line_c = "#38BDF8" if dark else "#0284C7"
+    mae_c = "#94A3B8" if dark else "#64748B"
+
+    st.markdown('<div class="ov-section">Live operations · last 30 days (simulated)</div>', unsafe_allow_html=True)
+    o1, o2, o3, o4 = st.columns(4)
+    o1.metric("Predictions (24h)", f"{sim['volume'][-1]:,}")
+    o2.metric("Avg latency", f"{sim['latency'][-1]:.0f} ms")
+    o3.metric("Model uptime", "99.7%")
+    o4.metric("Last updated", pd.Timestamp.now().strftime("%H:%M:%S"))
+
+    perf_col, vol_col = st.columns([1.4, 1])
+    with perf_col:
+        fig_perf = go.Figure()
+        fig_perf.add_trace(go.Scatter(
+            x=dates, y=sim["wape"], mode="lines", name="WAPE %",
+            line=dict(color=line_c, width=2.5),
+            hovertemplate="%{x}<br>WAPE %{y:.1f}%<extra></extra>",
+        ))
+        fig_perf.add_trace(go.Scatter(
+            x=dates, y=sim["mae"], mode="lines", name="MAE (R$)",
+            line=dict(color=mae_c, width=1.5, dash="dot"), yaxis="y2",
+            hovertemplate="%{x}<br>MAE R$%{y:.0f}<extra></extra>",
+        ))
+        fig_perf.add_hline(y=wape_thr, line_color=drift_c, line_dash="dash", line_width=1.5,
+                           annotation_text=f"WAPE trigger {wape_thr:.0f}%",
+                           annotation_position="top left")
+        fig_perf.update_layout(
+            paper_bgcolor=paper, plot_bgcolor=plot_bg,
+            font=dict(family="IBM Plex Sans, sans-serif", color=font_c, size=11),
+            margin=dict(l=10, r=10, t=34, b=10), height=300,
+            title=dict(text="Rolling error (WAPE & MAE)", font=dict(size=13)),
+            xaxis=dict(gridcolor=grid_c), yaxis=dict(title="WAPE %", gridcolor=grid_c),
+            yaxis2=dict(title="MAE (R$)", overlaying="y", side="right", showgrid=False),
+            legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0),
+        )
+        st.plotly_chart(fig_perf, use_container_width=True)
+    with vol_col:
+        fig_vol = go.Figure(go.Bar(
+            x=dates, y=sim["volume"], marker_color=ok_c, opacity=0.75,
+            hovertemplate="%{x}<br>%{y:,} predictions<extra></extra>",
+        ))
+        fig_vol.update_layout(
+            paper_bgcolor=paper, plot_bgcolor=plot_bg,
+            font=dict(family="IBM Plex Sans, sans-serif", color=font_c, size=11),
+            margin=dict(l=10, r=10, t=34, b=10), height=300,
+            title=dict(text="Daily prediction volume", font=dict(size=13)),
+            xaxis=dict(gridcolor=grid_c), yaxis=dict(title="Predictions", gridcolor=grid_c),
+        )
+        st.plotly_chart(fig_vol, use_container_width=True)
+
+    # Feature drift over time (simulated PSI traces)
+    st.markdown('<div class="ov-section">Feature drift over time · PSI (simulated)</div>', unsafe_allow_html=True)
+    psi_palette = ["#F87171", "#38BDF8", "#FBBF24", "#A78BFA"] if dark else \
+                  ["#C8102E", "#0284C7", "#B45309", "#7C3AED"]
+    fig_drift = go.Figure()
+    for (fname, _), color in zip(sim["psi_series"].items(), psi_palette):
+        fig_drift.add_trace(go.Scatter(
+            x=dates, y=sim["psi_series"][fname], mode="lines", name=fname,
+            line=dict(color=color, width=2),
+            hovertemplate=f"{fname}<br>%{{x}}<br>PSI %{{y:.3f}}<extra></extra>",
+        ))
+    fig_drift.add_hline(y=threshold, line_color=font_c, line_dash="dash", line_width=1.5,
+                        annotation_text=f"PSI threshold {threshold}",
+                        annotation_position="top left")
+    fig_drift.update_layout(
+        paper_bgcolor=paper, plot_bgcolor=plot_bg,
+        font=dict(family="IBM Plex Sans, sans-serif", color=font_c, size=11),
+        margin=dict(l=10, r=10, t=14, b=10), height=300,
+        xaxis=dict(gridcolor=grid_c), yaxis=dict(title="PSI", gridcolor=grid_c, type="log"),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+    )
+    st.plotly_chart(fig_drift, use_container_width=True)
+
+    # ---- Real drift snapshot ----
+    st.markdown('<div class="ov-section">Current drift snapshot · PSI by feature</div>', unsafe_allow_html=True)
     # PSI chart (left) + retraining triggers (right)
     psi_col, trig_col = st.columns([1.5, 1])
     with psi_col:
@@ -1396,9 +1515,10 @@ elif active == "Monitoring":
             st.caption("Performance report not available.")
 
     st.caption(
-        "Backtest, not live traffic: the 'current' window is the real Olist orders after 2018-04-01 "
-        "(plus a small simulated shift for the PSI check). Once the API is live, real incoming orders "
-        "replace this window."
+        "The 30-day time-series above are simulated for illustration — the model is not yet serving "
+        "live traffic. The drift snapshot, triggers, and Evidently reports use the real Olist backtest "
+        "(orders after 2018-04-01, plus a small simulated shift for the PSI check). Once the API is "
+        "live, real incoming orders replace these windows."
     )
 
 # ---------------------------------------------------------------------------
