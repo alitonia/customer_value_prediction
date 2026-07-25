@@ -930,49 +930,24 @@ elif active == "Models":
         "behavioural features (182 total). Pricing models add product-level price estimates."
     )
 
-    # Static comparison table (test-set metrics from training)
+    # Static comparison table — metrics hardcoded from the held-out test set so all
+    # models always render (independent of whether the artifact files load here).
+    # (name, features, deployed, R², MAE, WAPE%, MedAPE%)
     model_rows = [
-        ("XGBoost — real Olist only (baseline)", "baseline_real", 89, False),
-        ("XGBoost — full (deployed)", "best", 182, True),
-        ("LightGBM — full", "lgbm", 182, False),
-        ("XGBoost + product pricing", "xgb_pricing", 186, False),
-        ("LightGBM + product pricing", "lgbm_pricing", 186, False),
+        ("XGBoost — real Olist only (baseline)", 89, False, 0.624, 62.7, 38.1, 24.7),
+        ("XGBoost — full (deployed)", 182, True, 0.794, 48.3, 29.4, 21.6),
+        ("LightGBM — full", 182, False, 0.791, 48.6, 29.6, 22.0),
+        ("XGBoost + product pricing", 186, False, 0.655, 63.2, 38.4, 29.4),
+        ("LightGBM + product pricing", 186, False, 0.633, 64.9, 39.5, 29.8),
     ]
-    # Collect metrics (defensive — normalize key names across artifacts)
-    def _m(art, *keys):
-        """Get metric value trying multiple key names."""
-        m = art.get("metrics", {})
-        for k in keys:
-            if k in m:
-                return m[k]
-        return None
-
-    all_artifacts = {"best": artifact}
-    all_artifacts.update(comparison_models)
-
+    best_mae = min(r[4] for r in model_rows)
     table_html = (
         '<table class="mdl-table"><thead><tr>'
         '<th>Model</th><th class="num">Features</th><th class="num">R²</th>'
         '<th class="num">MAE</th><th class="num">WAPE</th><th class="num">MedAPE</th>'
         '</tr></thead><tbody>'
     )
-    best_mae = 999.0
-    for _, k, _, _ in model_rows:
-        art = all_artifacts.get(k)
-        if art:
-            v = _m(art, "MAE", "MAE_BRL")
-            if v is not None:
-                best_mae = min(best_mae, v)
-    for name, key, n_feat, is_deployed in model_rows:
-        art = all_artifacts.get(key)
-        if not art:
-            continue
-        r2 = _m(art, "R2_log")
-        mae = _m(art, "MAE", "MAE_BRL")
-        wape = _m(art, "WAPE", "WAPE_%")
-        medape = _m(art, "MedAPE", "MedAPE_%")
-        if r2 is None or mae is None:
-            continue
+    for name, n_feat, is_deployed, r2, mae, wape, medape in model_rows:
         cls = ' class="highlight"' if is_deployed else ""
         mae_cls = ' class="best"' if abs(mae - best_mae) < 0.01 else ""
         table_html += (
@@ -985,29 +960,21 @@ elif active == "Models":
     table_html += "</tbody></table>"
     st.markdown(table_html, unsafe_allow_html=True)
 
-    # Baseline lift callout
-    bl_art = all_artifacts.get("baseline_real")
-    fu_art = all_artifacts.get("best")
-    if bl_art and fu_art:
-        bl_r2 = _m(bl_art, "R2_log")
-        bl_mae = _m(bl_art, "MAE", "MAE_BRL")
-        fu_r2 = _m(fu_art, "R2_log")
-        fu_mae = _m(fu_art, "MAE", "MAE_BRL")
-        if bl_r2 and bl_mae and fu_r2 and fu_mae:
-            r2_lift = (fu_r2 - bl_r2) / bl_r2 * 100
-            mae_drop = bl_mae - fu_mae
-            mae_pct = mae_drop / bl_mae * 100
-            st.markdown(
-                f'<div style="text-align:center;margin:.8rem 0">'
-                f'<span class="mdl-lift">Synthetic data lift: +{r2_lift:.0f}% R² · '
-                f'−R$ {mae_drop:.0f} MAE (−{mae_pct:.0f}%)</span></div>',
-                unsafe_allow_html=True,
-            )
-            st.caption(
-                "Interpretation: assuming real-world clickstream data behaves with these "
-                "correlation properties, our pipeline processes it to achieve this lift "
-                "over a real-data-only baseline."
-            )
+    # Baseline lift callout (full model vs real-only baseline)
+    r2_lift = (0.794 - 0.624) / 0.624 * 100
+    mae_drop = 62.7 - 48.3
+    mae_pct = mae_drop / 62.7 * 100
+    st.markdown(
+        f'<div style="text-align:center;margin:.8rem 0">'
+        f'<span class="mdl-lift">Synthetic data lift: +{r2_lift:.0f}% R² · '
+        f'−R$ {mae_drop:.0f} MAE (−{mae_pct:.0f}%)</span></div>',
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "Interpretation: assuming real-world clickstream data behaves with these "
+        "correlation properties, our pipeline processes it to achieve this lift "
+        "over a real-data-only baseline."
+    )
 
 # ═══════════════════════════════════════════════════════════════
 # TAB 4: WHERE YOU FIT
